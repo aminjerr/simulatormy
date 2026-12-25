@@ -1,0 +1,40 @@
+@import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;600;700&display=swap');
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root{
+  color-scheme:only light;
+  --bg:#dfe7f2;
+  --surface:#ffffff;
+  --surface2:#f2f6fc;
+  --ink:#1e2a38;
+  --muted:#5b6b7d;
+  --navy:#12294d;
+  --navy2:#1b3a68;
+  --blue:#1f6fd6;
+  --blue-dark:#1859ad;
+  --blue-soft:#e3eefb;
+  --profile-bg:#e8f0fa;
+  --emerald:#0b4f3a;
+  --emerald2:#129a4c;
+  --green-btn:#17a34a;
+  --gold:#f2b705;
+  --gold-soft:#fdf3d3;
+  --line:#d7e1ee;
+  --danger:#b3382e;
+  --orange:#f59e0b;
+  --teal:#0e9594;
+}
+html{scroll-behavior:smooth}
+body{font-family:'Sora',system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+.mono{font-family:'IBM Plex Mono',ui-monospace,monospace}
+button{-webkit-tap-highlight-color:transparent}
+select,input{font-family:inherit}
+.log-scroll::-webkit-scrollbar{width:5px}
+.log-scroll::-webkit-scrollbar-thumb{background:#c3d2e6;border-radius:99px}
+@keyframes pop{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:none}}
+.pop{animation:pop .28s ease both}
+@keyframes fadein{from{opacity:0}to{opacity:1}}
+.fadein{animation:fadein .2s ease both}
+.songket{background-image:radial-gradient(rgba(242,183,5,.16) 1px,transparent 1.4px);background-size:14px 14px}
