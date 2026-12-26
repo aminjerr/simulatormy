@@ -6,6 +6,10 @@ import {
   Menu, Info, Dices, Sun, MoreHorizontal, Baby, School, Backpack, Wallet as WalletIcon,
 } from "lucide-react";
 import logoUrl from "container:///mnt/data/src/assets/7f1415e45bc3a2b4-hidupku_logo_cutout.png";
+import { PACK_BEATS } from "./storyPack";
+import { PACK_POPUPS, PACK_ARCS, parseEffCode } from "./storyPack2";
+
+const APP_VERSION = "3.1.0";
 
 /* Logo rasmi HidupKu MY — arah Jalan Hidup: jalan berliku kuning kunyit
    dari titik krim ke matahari oren bata, daun hijau dan corak tenunan.
@@ -505,6 +509,19 @@ const rnd = (a:number,b:number) => Math.floor(a + Math.random()*(b-a+1));
 const pick = <T,>(arr:T[]):T => arr[Math.floor(Math.random()*arr.length)];
 const rm = (n:number) => (n<0?"−RM":"RM") + Math.abs(Math.round(n)).toLocaleString("en-MY");
 const clone = (g:Game):Game => JSON.parse(JSON.stringify(g));
+/* RNG gameplay deterministik: semua rawak yang ubah state lalu sini.
+   rngState disimpan dalam save, jadi muat semula sambung urutan sama.
+   Math.random hanya untuk ID unik / cipta watak baharu, bukan simulasi. */
+function nextRandom(g:Game):number {
+  let s = (Number(g.rngState)||Number(g.seed)||1) >>> 0;
+  s = (Math.imul(s,1664525)+1013904223)>>>0;
+  g.rngState = s;
+  return s/4294967296;
+}
+function rndG(g:Game,a:number,b:number):number {
+  return Math.floor(a + nextRandom(g)*(b-a+1));
+}
+function pickG<T>(g:Game,arr:T[]):T { return arr[Math.floor(nextRandom(g)*arr.length)]; }
 
 /* Ayat yang pemain nampak mesti bunyi macam cerita hidup. Penapis ini
    juga membersihkan ayat lama dalam simpanan (popup/log lama) tanpa
@@ -4466,11 +4483,11 @@ type EventDef = { id:string; min:number; max:number; cat:string; title:string; t
   choices:{label:string; sub?:string; outcome:string; eff:Effects}[] };
 
 const EVENTS: EventDef[] = [
- {id:"basikal",min:6,max:11,cat:"Zaman Kanak-kanak",title:"Jatuh Basikal",needFriend:true,needSchool:true,
+ {id:"basikal",min:7,max:11,cat:"Zaman Kanak-kanak",title:"Jatuh Basikal",needFriend:true,needSchool:true,
   text:"Petang tadi kau berlumba basikal dengan {friend} keliling taman di {state}. Tayar tersangkut batu, kau terpelanting. Lutut berdarah, tapi {friend} dah hulur tangan.",
   choices:[
    {label:"Bangun, gelak sama-sama",outcome:"Kau bangun sambil gelak. Lutut pedih, tapi cerita ni jadi bahan gelak bertahun-tahun.",eff:{friend:5,stats:{kebahagiaan:3,kesihatan:-2}}},
-   {label:"Menangis, balik rumah",outcome:"Kau balik menangis. {parent} sapu ubat sambil membebel sayang. {friend} datang jenguk petang tu.",eff:{parent:4,friend:2,stats:{kesihatan:-3,kebahagiaan:-2}}},
+   {label:"Menangis, balik rumah",outcome:"Kau balik menangis. Orang rumah sapu ubat sambil membebel sayang. {friend} datang jenguk petang tu.",eff:{parent:4,friend:2,stats:{kesihatan:-3,kebahagiaan:-2}}},
    {label:"Salahkan {friend}",outcome:"Kau marah {friend} sebab ajak berlumba. Dia senyap je. Seminggu korang tak bercakap.",eff:{friend:-8,stats:{reputasi:-2}}}]},
  {id:"cikgu-puji",min:8,max:17,cat:"Sekolah",title:"Cikgu Puji Hasil Kerja",needSchool:true,
   text:"Cikgu tampal hasil kerja kau di papan kenyataan kelas dan puji depan semua orang. Muka panas, tapi dalam hati berbunga.",
@@ -4497,7 +4514,7 @@ const EVENTS: EventDef[] = [
   text:"Kem kelab tiga hari dua malam. Malam pertama, bunyi kipas asrama buat kau rindu masakan rumah. {friend} pun nampak senyap je sebelah kau.",
   choices:[
    {label:"Ajak {friend} borak sampai lena",outcome:"Korang borak pasal rumah sampai tertidur. Esoknya kem jadi seronok pula.",eff:{friend:6,stats:{kebahagiaan:3}}},
-   {label:"Telefon rumah, nak balik",outcome:"{parent} pujuk kau bertahan. Kau bertahan, tapi hati tak berapa ada di kem tu.",eff:{parent:3,stats:{kebahagiaan:-2,disiplin:1}}},
+   {label:"Telefon rumah, nak balik",outcome:"Orang rumah pujuk kau bertahan sampai kem habis. Kau bertahan, tapi hati tak berapa ada di kem tu.",eff:{parent:3,stats:{kebahagiaan:-2,disiplin:1}}},
    {label:"Sibukkan diri dengan aktiviti",outcome:"Kau volunteer semua benda. Penat gila, tapi cikgu perasan semangat kau.",eff:{stats:{disiplin:3,reputasi:3,kesihatan:-1}}}]},
  {id:"ponteng-mamak",min:14,max:17,cat:"Sekolah",title:"Ponteng Lepak Mamak",needFriend:true,needSchool:true,
   text:"Waktu rehat panjang, {friend} bisik: 'Jom mamak belakang sekolah. Sekali je.' Perut kau pun bunyi. Kelas lepas ni subjek yang kau paling tak suka.",
@@ -4511,7 +4528,7 @@ const EVENTS: EventDef[] = [
    {label:"Beranikan diri tegur",outcome:"Borak pertama kekok gila, tapi jadi kawan. Tahun tu rasa macam ada lagu latar sendiri.",eff:{stats:{kebahagiaan:6,penampilan:2,kepintaran:1}}},
    {label:"Simpan perasaan, fokus belajar",outcome:"Kau pendam je. Kadang-kadang teringat, tapi pelajaran kau memang naik tahun tu.",eff:{stats:{kepintaran:3,disiplin:2,kebahagiaan:-2}}}]},
  {id:"trial-spm",min:16,max:17,cat:"SPM",title:"Tekanan Trial SPM",needSchool:true,
-  text:"Keputusan trial keluar. Ada subjek yang okay, ada yang buat kau termenung tengok siling. {parent} tanya 'macam mana?' dengan nada paling lembut.",
+  text:"Keputusan trial keluar. Ada subjek yang okay, ada yang buat kau termenung tengok siling. Orang rumah tanya 'macam mana?' dengan nada paling lembut.",
   choices:[
    {label:"Buat jadual belajar betul-betul",outcome:"Kau susun jadual dan ikut. Penat, tapi trial kedua nampak perubahan — dan ini bantu SPM sebenar.",eff:{stats:{kepintaran:5,disiplin:4,kebahagiaan:-2,kesihatan:-1},flags:{trial_belajar:true}}},
    {label:"Belajar berkumpulan dengan {friend}",outcome:"Study group dengan {friend} — separuh belajar, separuh gelak. Tapi yang separuh belajar tu masuk juga.",eff:{friend:5,stats:{kepintaran:3,kebahagiaan:2},flags:{trial_belajar:true}}},
@@ -4537,7 +4554,7 @@ const EVENTS: EventDef[] = [
  {id:"sambilan-cuti",min:16,max:17,cat:"Kerja",title:"Kerja Sambilan Cuti Sekolah",needSchool:true,
   text:"Kedai runcit dekat rumah cari pekerja cuti sekolah. Gaji tak besar dan bukan kerja tetap, tapi ini duit pertama hasil titik peluh sendiri.",
   choices:[
-   {label:"Ambil kerja cuti tu",outcome:"Sebulan berdiri di kaunter. Bila dapat gaji pertama, kau belanja {parent} makan. Muka dia… berbaloi.",eff:{cash:900,parent:5,stats:{disiplin:3,kebahagiaan:3,kesihatan:-1}}},
+   {label:"Ambil kerja cuti tu",outcome:"Sebulan berdiri di kaunter. Bila dapat gaji pertama, kau belanja orang rumah makan. Muka mereka… berbaloi.",eff:{cash:900,parent:5,stats:{disiplin:3,kebahagiaan:3,kesihatan:-1}}},
    {label:"Rehat je cuti ni",outcome:"Cuti ni kau rehat betul-betul. Badan segar, tapi poket kosong bila kawan ajak keluar.",eff:{stats:{kesihatan:3,kebahagiaan:2}}}]},
  /* Teks statik ini hanya sandaran neutral — popup sebenar dijana
     oleh licenseEvent() ikut umur dan keadaan semasa pemain. */
@@ -4736,7 +4753,7 @@ const EVENTS: EventDef[] = [
   text:"Ada peluang balik kampung hujung minggu ni. Perjalanan jauh sikit, tapi muka-muka di sana dah lama tak jumpa.",
   choices:[
    {label:"Balik, luang masa betul-betul",outcome:"Kau makan masakan rumah, dengar cerita lama, dan tidur dengan bunyi kampung. Balik bandar dengan hati penuh.",eff:{parent:4,stats:{kebahagiaan:5,kesihatan:1},cash:-120}},
-   {label:"Balik sekejap je",outcome:"Singgah sekejap pun cukup untuk peluk orang tua dan makan sekali. Mereka faham kau sibuk.",eff:{parent:2,stats:{kebahagiaan:2},cash:-80}},
+   {label:"Balik sekejap je",outcome:"Singgah sekejap pun cukup untuk jumpa saudara-mara dan makan sekali. Mereka faham kau sibuk.",eff:{parent:2,stats:{kebahagiaan:2},cash:-80}},
    {label:"Tangguh lagi",outcome:"Kau tangguh lagi. Dalam telefon suara di sana kata 'tak apa', tapi kau dengar nada rindu dia.",eff:{parent:-2,stats:{kebahagiaan:-2}}}]},
  {id:"reunion",min:28,max:60,cat:"Sosial",title:"Reunion Sekolah",needFriend:true,
   text:"Group WhatsApp sekolah lama tiba-tiba aktif: reunion di {state}. Ada yang dah berjaya besar, ada yang senyap je dalam group.",
@@ -4929,7 +4946,15 @@ type StoryCtx = { age:number; state:string; nameShort:string; friendShort:string
   jobTitle:string|null; studying:boolean; retired:boolean; interest:string; talent:string;
   personality:string[]; siblingName:string|null; health:number; happy:number;
   childAges?:number[]; religion?:Religion; homeArea?:string; friendOrigin?:string };
-type StoryTemplate = { id:string; cat:string; min:number; max:number; need?:string; text:string };
+type StoryTemplate = { id:string; cat:string; min:number; max:number; need?:string; text:string; unique?:boolean };
+/* Template sekali seumur hidup: milestone & peristiwa yang tidak
+   masuk akal berulang. Sejarahnya tidak dibuang oleh pruning biasa. */
+const UNIQUE_STORY_IDS = new Set([
+  "keluarga-1","keluarga-2","keluarga-3","keluarga-15","keluarga-16","keluarga-17","keluarga-18",
+  "sekolah-11","sekolah-12","kesihatan-1","kesihatan-2","kesihatan-3","kesihatan-10",
+  "tempat-5","tempat-6","pencapaian-1","pencapaian-2","kehilangan-1",
+  "anak-1","anak-4","anak-5","alam-3",
+]);
 const STORY_TEMPLATES:StoryTemplate[] = (()=>{
   const raw:Record<string,[number,number,string,(string|undefined)?][]> = {
   keluarga:[
@@ -4939,7 +4964,7 @@ const STORY_TEMPLATES:StoryTemplate[] = (()=>{
     [0,2,"Tahun ni kau ikut {parent} balik kampung. {parent} dukung kau keliling rumah, orang kampung agah kau bergilir-gilir, dan kau tertidur dalam perjalanan pulang."],
     [3,6,"Tahun ni kau ikut {parent} balik kampung. Kau makan kuih di dapur, main di halaman sampai berpeluh, dan tertidur dalam perjalanan pulang dengan perut kenyang."],
     [3,6,"Petang-petang kau tolong {parent} di dapur — pegang sudu, rasa kuah, kena tegur jangan kacau periuk panas. Lepas tu kau tolong susun pinggan atas meja, satu-satu."],
-    [7,12,"Petang-petang kau tolong {parent} di dapur — pegang sudu, rasa kuah, kena tegur jangan kacau periuk. Lepas tu kau tolong hidang dan basuh pinggan sendiri."],
+    [7,12,"Kau dah boleh tolong {parent} masak benda senang sendiri tahun ni — goreng telur, bancuh air, hidang lauk. Orang rumah makan juga walaupun telur tu hangit sikit di tepi."],
     [5,6,"Ada hari kau bergaduh dengan orang rumah pasal mainan atau siapa duduk depan TV. Lepas tu {parent} suruh makan, dan kau makan semeja sambil buat muka masam sekejap."],
     [7,17,"Ada hari kau bergaduh dengan orang rumah pasal benda remeh, lepas tu makan semeja macam tak ada apa berlaku. Keluarga memang macam tu."],
     [7,25,"{parent} cerita kisah zaman muda dia masa makan malam. Kau dengar sambil fikir: rupa-rupanya orang tua kita pun pernah takut dan keliru macam kita."],
@@ -5003,7 +5028,7 @@ const STORY_TEMPLATES:StoryTemplate[] = (()=>{
     [20,75,"Hobi lama kau hidupkan semula tahun ni. Tangan mungkin dah kekok, tapi rasa seronoknya sama macam dulu."]],
   tempat:[
     [3,6,"Pagi-pagi dekat {homeArea} bunyi motor orang pergi kerja, jiran buka pagar, lepas tu hujan turun atas bumbung. Kau dengar dari tingkap sambil makan roti."],
-    [7,12,"Pagi-pagi dekat {homeArea} bunyi motor orang pergi kerja, jiran buka pagar, lepas tu hujan turun atas bumbung. Kau dengar sambil sarapan dan tunggu masa pergi sekolah."],
+    [7,12,"Laluan pergi sekolah dari {homeArea} kau dah hafal — kedai runcit, pokok besar, rumah jiran yang ada anjing garang. Kau tahu shortcut mana yang cikgu tak tahu."],
     [13,24,"Bunyi pagi dekat {homeArea} dah jadi biasa pada kau — motor orang pergi kerja, pagar jiran, hujan atas bumbung. Kau perasan benda tu masa bersiap keluar rumah."],
     [25,80,"{state} masa kecil kau berbunyi macam ni: bunyi motor pagi, suara jiran, dan hujan yang datang tiba-tiba. Semua tu jadi latar hidup kau."],
     [7,12,"Kedai runcit dekat rumah tempat kau selalu beli aiskrim dah tutup tahun ni. Papan tanda dia pun dah turun, dan kau lalu depan kedai kosong tu masa balik sekolah."],
@@ -5041,8 +5066,8 @@ const STORY_TEMPLATES:StoryTemplate[] = (()=>{
     [22,50,"Anak kau mula cakap ayat penuh tahun ni — siap cerita semula apa jadi di tadika. Kau gelak, lepas tu fikir: budak ni membesar depan mata.","anak-kecil"],
     [24,55,"Anak kau tanya soalan yang susah jawab masa makan tahun ni. Kau jawab perlahan-lahan, dan dia angguk macam orang besar.","anak-tanya"],
     [24,55,"Anak demam beberapa malam dan kau berjaga bergilir. Penatnya luar biasa, sayangnya pun luar biasa.","anak"],
-    [24,55,"Anak kau mula tadika tahun ni. Beg kecil dia lagi besar daripada badan, dan kau lambai di pagar lebih lama daripada perlu.","anak-tadika"],
-    [26,60,"Anak kau mula Darjah 1 tahun ni. Kasut putih, beg besar, dan kau lambai di pagar sekolah lebih lama daripada perlu.","anak-darjah1"],
+    [24,55,"Anak kau mula tadika tahun ni. Dia pegang tangan kau kuat-kuat di pintu kelas, lepas tu cikgu pujuk dengan mainan dan dia masuk tanpa toleh lagi.","anak-tadika"],
+    [26,60,"Anak kau mula Darjah 1 tahun ni — kasut putih, beg besar, dan dia dah pandai cari kelas sendiri. Kau yang lambai di pagar lebih lama daripada perlu.","anak-darjah1"],
     [30,70,"Anak kau dah pandai berdikari sikit demi sikit. Bangga dan sedih datang sekali — memang pakej jadi ibu bapa.","anak"],
     [35,85,"Anak telefon tanya khabar dan cerita hidup dia. Kau dengar sambil sedar peranan kau dah berubah jadi pendengar.","anak"],
     [25,60,"Main dengan anak di lantai rumah jadi masa paling jujur tahun ni. Telefon letak tepi, dunia kecil tu cukup.","anak"]],
@@ -5059,9 +5084,9 @@ const STORY_TEMPLATES:StoryTemplate[] = (()=>{
     [3,12,"Hujan lebat petang-petang jadi acara main air paling seronok tahun ni, sampai {parent} jerit suruh masuk rumah."],
     [5,6,"Kucing jalanan dekat rumah mula tunggu kau dekat pagar. Kau bagi dia makan sambil {parent} tengok dari pintu, lepas tu dia gesel kaki kau dan ikut sampai depan rumah."],
     [7,30,"Kucing jalanan dekat rumah mula ikut kau. Kau bagi makan, dia bagi kepercayaan — pertukaran yang adil."],
-    [10,60,"Kau pergi taman tasik di {state} dan duduk diam tengok air. Kepala yang serabut jadi perlahan sikit."],
-    [10,60,"Kau pergi pantai di {state} petang ni dan duduk tengok ombak sampai matahari turun. Kepala yang serabut jadi perlahan sikit.","pantai"],
-    [10,60,"Kau duduk tepi sungai di {state} dan tengok air mengalir lama-lama. Kepala yang serabut jadi perlahan sikit.","sungai"],
+    [10,60,"Kau jalan keliling taman tasik di {state} pagi ni, kira itik yang berenang ikut barisan. Badan bergerak, kepala pun ikut perlahan."],
+    [10,60,"Kau pergi pantai di {state} petang ni, kaki basah kena ombak kecil dan angin laut buat baju melekat. Kau duduk sampai matahari turun.","pantai"],
+    [10,60,"Kau duduk tepi sungai di {state} celup kaki dalam air sejuk dan tengok daun hanyut lalu. Bunyi air tu je yang ada.","sungai"],
     [18,80,"Pokok mangga yang kau tanam mula besar tahun ni. Benda hidup yang membesar perlahan ajar kau sabar."],
     [25,85,"Pokok rambutan lama di halaman yang kau jaga berbuah lebat tahun ni. Kau agih buahnya kepada jiran satu lorong."],
     [25,95,"Burung pagi dan cahaya awal hari jadi jam loceng semula jadi kau sekarang. Alam tak pernah tergesa-gesa."],
@@ -5110,8 +5135,10 @@ const STORY_TEMPLATES:StoryTemplate[] = (()=>{
     [18,80,"Tahun ni ada keputusan besar pasal duit yang ubah cara kau tengok masa depan. Bukan jumlahnya yang penting, tapi rasa tanggungjawab yang datang sekali."]],
   };
   const out:StoryTemplate[]=[];
-  for (const cat of Object.keys(raw)) raw[cat].forEach(([min,max,text,need],i)=>
-    out.push({id:`${cat}-${i+1}`,cat,min,max,text,need}));
+  for (const cat of Object.keys(raw)) raw[cat].forEach(([min,max,text,need],i)=>{
+    const id=`${cat}-${i+1}`;
+    out.push({id,cat,min,max,text,need,unique:UNIQUE_STORY_IDS.has(id)});
+  });
   return out;
 })();
 /* Suara pencerita ikut umur: bawah 7 konkrit masa kini sahaja —
@@ -5347,14 +5374,18 @@ function templateEligible(t:StoryTemplate, ctx:StoryCtx):boolean {
 function storyCatWeight(cat:string, ctx:StoryCtx, recent:string[]):number {
   const a=ctx.age;
   const band:Record<string,number> =
+    /* Berat diselaraskan dengan min/max template: setiap kategori
+       hidup sekurang-kurangnya pada julat template-nya (kesihatan
+       6–9, teknologi 30–90, kehilangan 15–45, cinta pasangan dewasa,
+       konflik 9–85, bakat sampai 75, anak dari 22). Berat tidak sama. */
     a<3 ? {keluarga:10,alam:6,kesihatan:5,tempat:3,budaya:3}
-    : a<7 ? {keluarga:9,sekolah:7,alam:6,persahabatan:5,budaya:4,tempat:4,bakat:4,kebaikan:3}
-    : a<=12 ? {sekolah:9,persahabatan:8,keluarga:7,alam:5,bakat:5,budaya:4,tempat:4,komuniti:3,teknologi:3,kebaikan:3,personaliti:3}
-    : a<=17 ? {sekolah:8,persahabatan:8,personaliti:6,cinta:4,teknologi:4,keluarga:5,bakat:5,konflik:4,budaya:3,alam:3,pencapaian:3}
-    : a<=29 ? {persahabatan:7,cinta:6,keluarga:6,kerja:6,sekolah:5,tempat:5,komuniti:4,bakat:4,kesihatan:3,ingatan:3,konflik:3,kebaikan:3,personaliti:4,teknologi:3,budaya:3}
-    : a<=49 ? {anak:7,keluarga:7,kerja:6,cinta:5,komuniti:5,kesihatan:4,ingatan:4,tempat:4,pencapaian:4,konflik:3,persahabatan:5,kebaikan:3,budaya:3,alam:3,personaliti:3}
-    : a<=59 ? {keluarga:7,kesihatan:6,ingatan:6,komuniti:5,kerja:5,anak:5,kehilangan:4,kebaikan:4,persahabatan:4,tempat:3,budaya:3,alam:3}
-    : {ingatan:8,komuniti:6,keluarga:6,kesihatan:6,alam:5,kehilangan:5,kebaikan:4,tempat:4,budaya:4,pencapaian:3,persahabatan:4,anak:4,personaliti:3};
+    : a<7 ? {keluarga:9,sekolah:7,alam:6,persahabatan:5,budaya:4,tempat:4,bakat:4,kebaikan:3,kesihatan:3}
+    : a<=12 ? {sekolah:9,persahabatan:8,keluarga:7,alam:5,bakat:5,budaya:4,tempat:4,komuniti:3,teknologi:3,kebaikan:3,personaliti:2,kesihatan:3,konflik:2,pencapaian:2}
+    : a<=17 ? {sekolah:8,persahabatan:8,personaliti:6,cinta:4,teknologi:4,keluarga:5,bakat:5,konflik:4,budaya:3,alam:3,pencapaian:3,kesihatan:3,kehilangan:2,komuniti:2,kebaikan:2}
+    : a<=29 ? {persahabatan:7,cinta:6,keluarga:6,kerja:6,sekolah:5,tempat:5,komuniti:4,bakat:4,kesihatan:3,ingatan:3,konflik:3,kebaikan:3,personaliti:4,teknologi:3,budaya:3,kehilangan:3,anak:4,pencapaian:3,alam:3}
+    : a<=49 ? {anak:7,keluarga:7,kerja:6,cinta:5,komuniti:5,kesihatan:4,ingatan:4,tempat:4,pencapaian:4,konflik:3,persahabatan:5,kebaikan:3,budaya:3,alam:3,personaliti:3,teknologi:3,kehilangan:3}
+    : a<=59 ? {keluarga:7,kesihatan:6,ingatan:6,komuniti:5,kerja:5,anak:5,kehilangan:4,kebaikan:4,persahabatan:4,tempat:3,budaya:3,alam:3,cinta:3,konflik:2,bakat:2,teknologi:2,pencapaian:2,personaliti:2}
+    : {ingatan:8,komuniti:6,keluarga:6,kesihatan:6,alam:5,kehilangan:5,kebaikan:4,tempat:4,budaya:4,pencapaian:3,persahabatan:4,anak:4,personaliti:3,cinta:3,konflik:2,bakat:2,teknologi:2};
   let w = band[cat]||0;
   if (!w) return 0;
   if (cat==="sekolah" && !(a<=17||ctx.studying)) return 0;
@@ -5378,24 +5409,34 @@ function chooseStoryBeat(ctx:StoryCtx, seen:{id:string;age:number}[], recent:str
   rng:Rng, bigFinance?:string):{cat:string;templateId:string;text:string;bigFinance?:boolean}|null {
   if (bigFinance) return {cat:"kewangan",templateId:`kewangan-besar-${ctx.age}`,text:bigFinance,bigFinance:true};
   const seenRecent = new Set(seen.filter(s=>ctx.age-s.age<=10).map(s=>s.id));
-  const options = STORY_CATS.filter(c=>c!=="kewangan").map(cat=>{
-    const templates = STORY_TEMPLATES.filter(t=>t.cat===cat && templateEligible(t,ctx) && !seenRecent.has(t.id));
+  const seenEver = new Set(seen.map(s=>s.id));
+  const usable = (t:StoryTemplate) => templateEligible(t,ctx)
+    && !(t.unique && seenEver.has(t.id)) && !seenRecent.has(t.id);
+  let options = STORY_CATS.filter(c=>c!=="kewangan").map(cat=>{
+    const templates = STORY_TEMPLATES.filter(t=>t.cat===cat && usable(t));
     return {cat, templates, w:templates.length?storyCatWeight(cat,ctx,recent):0};
   }).filter(o=>o.w>0 && o.templates.length);
-  /* Draft 2.2.1: pengarah cerita bounded — maksimum 20 cubaan.
-     Jika semua kategori ditapis cooldown/template, guna fallback
-     keluarga/tempat yang selamat. Tiada while tanpa had di sini. */
+  /* Elak kategori sama berturut-turut bila ada pilihan sah lain. */
+  const lastCat = recent[recent.length-1];
+  if (options.length>1 && options.some(o=>o.cat!==lastCat))
+    options = options.filter(o=>o.cat!==lastCat);
   const total = options.reduce((s,o)=>s+o.w,0);
-  for (let attempt=0; attempt<20 && options.length && total>0; attempt++){
+  if (options.length && total>0){
     let roll = rng()*total, chosen = options[options.length-1];
     for (const o of options){ roll-=o.w; if (roll<=0){ chosen=o; break; } }
-    const t = chosen.templates[Math.floor(rng()*chosen.templates.length)];
+    /* dalam kategori: utamakan template paling lama tidak dilihat */
+    const lastAgeOf = (id:string) => Math.max(-1,...seen.filter(s=>s.id===id).map(s=>s.age));
+    const sorted = [...chosen.templates].sort((x,y)=>lastAgeOf(x.id)-lastAgeOf(y.id));
+    const t = sorted[Math.floor(rng()*Math.min(sorted.length,3))];
     if (t) return {cat:chosen.cat, templateId:t.id, text:storyFill(t.text,ctx)};
   }
-  const fallbackPool = STORY_TEMPLATES.filter(t=>
-    (t.cat==="keluarga"||t.cat==="tempat") && templateEligible(t,ctx));
-  const fresh = fallbackPool.filter(t=>!seenRecent.has(t.id));
-  const fb = (fresh.length?fresh:fallbackPool)[0];
+  /* Fallback: least-recently-seen yang masih layak umur/state/unique —
+     bukan item pertama pool. Template unik yang dah dilihat tidak
+     dilanggar walaupun semua pilihan lain habis. */
+  const fallbackPool = STORY_TEMPLATES.filter(t=>templateEligible(t,ctx)
+    && !(t.unique && seenEver.has(t.id)));
+  const lastAgeOf2 = (id:string) => Math.max(-1,...seen.filter(s=>s.id===id).map(s=>s.age));
+  const fb = [...fallbackPool].sort((x,y)=>lastAgeOf2(x.id)-lastAgeOf2(y.id))[0];
   if (fb) return {cat:fb.cat, templateId:fb.id, text:storyFill(fb.text,ctx)};
   return {cat:"tempat", templateId:"fallback-tempat",
     text:`Tahun yang perlahan di ${ctx.state}. Benda biasa — makan, rehat, tengok hari berlalu — dan itu pun sebahagian daripada hidup.`};
@@ -5414,6 +5455,197 @@ function storyCtxFromGame(g:Game):StoryCtx {
     personality:g.personality||[], siblingName:sibling?firstNameOf(sibling.name):null,
     health:g.stats.kesihatan, happy:g.stats.kebahagiaan, homeArea:homeAreaLabel(g),
     friendOrigin:g.flags.kawan_asal_ayat?String(g.flags.kawan_asal_ayat):undefined };
+}
+
+/* ===== FASA 1: PEK KANDUNGAN (storyPack + storyPack2) =====
+   Beat pek sekali seumur hidup, popup ikut cooldown, arc bergerak
+   peringkat demi peringkat dengan {prev} disimpan pada state.
+   Kandungan pek tidak mengatasi barisan wajib: ia hanya dipilih
+   selepas popNextPending gagal, dan beat pek tidak keluar serentak
+   dengan popup pek pada tahun sama. */
+type PackArcState = {id:string;stage:number;prev:string;done:string[]};
+function packArcState(g:Game):PackArcState|null {
+  try { const s=JSON.parse(String(g.flags.pack_arc_state||"null"));
+    if (s && typeof s.id==="string" && Number.isFinite(s.stage))
+      return {id:s.id,stage:Math.max(0,Math.floor(s.stage)),prev:String(s.prev||""),
+        done:Array.isArray(s.done)?s.done.filter((x:any)=>typeof x==="string"):[]};
+  } catch { /* state rosak diabaikan, arc baharu boleh mula */ }
+  return null;
+}
+function setPackArcState(g:Game,s:PackArcState|null){
+  if (s) g.flags.pack_arc_state=JSON.stringify(s);
+  else delete g.flags.pack_arc_state;
+}
+function packSibling(g:Game){ return (g.npcs||[]).find(n=>n.alive&&!n.left&&n.relationToPlayer==="Adik-beradik"); }
+function packNeedOk(g:Game,need:string):boolean {
+  const kids=livingChildren(g);
+  switch(need||""){
+    case "": case "rare": case "money": case "repeat": return true;
+    case "parent": return !!aliveParent(g);
+    case "friend": return g.friendMet&&g.friend.alive;
+    case "sibling": return !!packSibling(g);
+    case "tunggal": return !packSibling(g);
+    case "spouse": return !!partnerOf(g);
+    case "bujang": return !g.spouseId;
+    case "sekolah": return g.age<=17&&!g.job;
+    case "belajar": return !!g.studying;
+    case "kerja": return !!g.job&&!g.retired;
+    case "sewa": return tinggalMenyewa(g);
+    case "rumah": return !!g.flags.ada_rumah;
+    case "motor": return !!(g.flags.ada_motor||g.flags.lesen_motor);
+    case "kereta": return !!(g.flags.ada_kereta||g.flags.lesen_kereta);
+    case "b40": return g.family==="B40";
+    case "t20": return g.family==="T20";
+    case "kampung": return RURAL_STATES.includes(g.state)||(g.worldState?.area?.density??50)<=50;
+    case "bandar": return HIGH_COST.includes(g.state)||MID_COST.includes(g.state)
+      ||(g.worldState?.area?.density??0)>=55;
+    case "pantai": return COASTAL_STATES.includes(g.state);
+    case "pantai-timur": return EAST_COAST.includes(g.state);
+    case "sabah": return g.state==="Sabah";
+    case "sarawak": return g.state==="Sarawak";
+    case "borneo": return g.state==="Sabah"||g.state==="Sarawak";
+    case "anak": return kids.length>0;
+    case "anak-tadika": return kids.some(n=>n.age>=4&&n.age<=5);
+    case "anak-sekolah": return kids.some(n=>n.age>=6&&n.age<=12);
+    case "anak-remaja": return kids.some(n=>n.age>=13&&n.age<=17);
+    case "anak-dewasa": return kids.some(n=>n.age>=18);
+    case "b40-anak": return g.family==="B40"&&kids.length>0;
+    case "t20-anak": return g.family==="T20"&&kids.length>0;
+    case "sihat-rendah": return g.stats.kesihatan<65;
+    case "kerja-kesihatan": return /Doktor|Jururawat/.test(g.job?.title||"");
+    case "kerja-pendidikan": return /Guru|Pensyarah/.test(g.job?.title||"");
+    case "kerja-makanan": return /Chef|Pembantu Dapur|Peniaga/.test(g.job?.title||"");
+    case "kerja-jalan": return /Rider|Pemandu/.test(g.job?.title||"");
+    case "kerja-ladang": return /Petani|Nelayan/.test(g.job?.title||"");
+    case "kerja-pejabat": return !!g.job&&g.job.formal;
+    default: return false; /* need tidak dikenali: jangan papar */
+  }
+}
+const PACK_PLACEHOLDERS = new Set(["parent","friend","homeArea","prev","state",
+  "sibling","spouse","interest","talent","customer","name"]);
+function packPlaceholdersOk(g:Game,text:string,prev=""):boolean {
+  for (const m of String(text||"").matchAll(/\{(\w+)\}/g)){
+    const k=m[1];
+    if (!PACK_PLACEHOLDERS.has(k)) return false;
+    if (k==="parent"&&!aliveParent(g)) return false;
+    if (k==="friend"&&!(g.friendMet&&g.friend.alive)) return false;
+    if (k==="sibling"&&!packSibling(g)) return false;
+    if (k==="spouse"&&!partnerOf(g)) return false;
+    if (k==="customer"&&!g.job) return false;
+    if (k==="prev"&&!prev) return false;
+  }
+  return true;
+}
+function packFill(g:Game,text:string,prev=""):string {
+  const parent=aliveParent(g);
+  const spouse=partnerOf(g); const sibling=packSibling(g);
+  return String(text||"")
+    .replaceAll("{parent}",parent?(g.mother.alive?"Mak":"Ayah"):"keluarga")
+    .replaceAll("{friend}",g.friendShort||"kawan kau")
+    .replaceAll("{homeArea}",homeAreaLabel(g))
+    .replaceAll("{prev}",prev)
+    .replaceAll("{state}",g.state)
+    .replaceAll("{sibling}",sibling?firstNameOf(sibling.name):"adik-beradik kau")
+    .replaceAll("{spouse}",spouse?firstNameOf(spouse.name):"pasangan kau")
+    .replaceAll("{interest}",lowFirst((g.interests||[])[0]||"benda kegemaran kau"))
+    .replaceAll("{talent}",lowFirst(g.talent||"benda yang kau pandai"))
+    .replaceAll("{customer}",customerLabel(g.job?.title||null))
+    .replaceAll("{name}",g.nameShort);
+}
+function packBeatSeenIds(g:Game):Set<string> {
+  const ids=new Set<string>();
+  for (const s of g.seenStoryTemplateIds||[]) ids.add(s.id);
+  for (const s of g.storyBeatHistory||[]) ids.add(s.templateId);
+  return ids;
+}
+function choosePackBeat(g:Game):{id:string;cat:string;text:string}|null {
+  const seen=packBeatSeenIds(g);
+  const recent=g.recentStoryCategories||[];
+  const pool=PACK_BEATS.filter(b=>g.age>=b.min&&g.age<=b.max&&!seen.has(b.id)
+    &&packNeedOk(g,b.need)&&packPlaceholdersOk(g,b.text)
+    &&!(g.age<7&&ADULT_REFLECTION_RE.test(b.text)));
+  if (!pool.length) return null;
+  const weighted=pool.map(b=>({b,w:((b.rare||b.need==="rare")?0.35:1)
+    *(recent[recent.length-1]===b.cat?0.25:1)}));
+  let roll=nextRandom(g)*weighted.reduce((s,x)=>s+x.w,0);
+  let chosen=weighted[weighted.length-1].b;
+  for (const x of weighted){ roll-=x.w; if (roll<=0){ chosen=x.b; break; } }
+  return {id:chosen.id,cat:chosen.cat,text:packFill(g,chosen.text)};
+}
+function packPopupEvent(g:Game,moneyCooldown:boolean):PendingEvent|null {
+  const recent=g.recentEventCategories||[];
+  const pool=PACK_POPUPS.filter(p=>g.age>=p.min&&g.age<=p.max
+    &&packNeedOk(g,p.need)&&!(moneyCooldown&&p.money)
+    &&(p.repeatable
+      ? g.age-(g.lastSeen[p.id]??-99)>=(p.cooldown||8)
+      : !g.seen.includes(p.id))
+    &&packPlaceholdersOk(g,p.title)&&packPlaceholdersOk(g,p.text)
+    &&p.choices.every(c=>packPlaceholdersOk(g,c.label)&&packPlaceholdersOk(g,c.outcome)));
+  if (!pool.length) return null;
+  const weighted=pool.map(p=>({p,w:(p.rare?0.35:1)
+    *(recent[recent.length-1]===p.cat?0.2:1)}));
+  let roll=nextRandom(g)*weighted.reduce((s,x)=>s+x.w,0);
+  let chosen=weighted[weighted.length-1].p;
+  for (const x of weighted){ roll-=x.w; if (roll<=0){ chosen=x.p; break; } }
+  return {id:chosen.id,category:chosen.cat,title:packFill(g,chosen.title),
+    text:packFill(g,chosen.text),
+    choices:chosen.choices.map(c=>({label:packFill(g,c.label),
+      outcome:packFill(g,c.outcome),eff:parseEffCode(c.effCode)}))};
+}
+function packArcEvent(g:Game,arcId:string,stage:number,prev:string):PendingEvent|null {
+  const arc=PACK_ARCS.find(a=>a.id===arcId);
+  if (!arc||stage<0||stage>=arc.stages.length) return null;
+  if (stage>0&&!prev) return null; /* {prev} wajib ada nilai sah */
+  if (!packNeedOk(g,arc.need)) return null;
+  const st=arc.stages[stage];
+  if (!packPlaceholdersOk(g,st.title,prev)||!packPlaceholdersOk(g,st.text,prev)
+      ||!st.choices.every(c=>packPlaceholdersOk(g,c.label,prev)
+        &&packPlaceholdersOk(g,c.outcome,prev))) return null;
+  return {id:`pack-arc:${arc.id}:${stage}`,category:arc.title,
+    title:packFill(g,st.title,prev),text:packFill(g,st.text,prev),
+    choices:st.choices.map(c=>({label:packFill(g,c.label,prev),
+      outcome:packFill(g,c.outcome,prev),
+      eff:{...parseEffCode(c.effCode),
+        flags:{pack_arc_id:arc.id,pack_arc_stage:stage,
+          pack_arc_prev:lowFirst(packFill(g,c.label,prev))}}}))};
+}
+function startPackArc(g:Game):PendingEvent|null {
+  const cur=packArcState(g);
+  if (cur&&cur.id) return null; /* satu arc pek aktif pada satu masa */
+  const done=new Set(cur?.done||[]);
+  const pool=PACK_ARCS.filter(a=>!done.has(a.id)&&g.age>=a.min&&g.age<=a.max
+    &&packNeedOk(g,a.need));
+  if (!pool.length) return null;
+  const arc=pool[Math.floor(nextRandom(g)*pool.length)];
+  const ev=packArcEvent(g,arc.id,0,"");
+  if (!ev) return null;
+  setPackArcState(g,{id:arc.id,stage:0,prev:"",done:[...done]});
+  return ev;
+}
+function packContentViolations():string[] {
+  const out:string[]=[]; const ids=new Set<string>();
+  const claim=(id:string)=>{ if(ids.has(id)) out.push(`ID berulang: ${id}`); ids.add(id); };
+  for (const e of EVENTS) claim(e.id);
+  for (const t of STORY_TEMPLATES) claim(t.id);
+  for (const b of PACK_BEATS){ claim(b.id);
+    if (b.min>b.max) out.push(`${b.id}: julat umur terbalik`);
+    for (const m of b.text.matchAll(/\{(\w+)\}/g))
+      if (!PACK_PLACEHOLDERS.has(m[1])) out.push(`${b.id}: placeholder {${m[1]}} tidak dikenali`);
+  }
+  for (const p of PACK_POPUPS){ claim(p.id);
+    if (p.choices.length<2) out.push(`${p.id}: pilihan kurang 2`);
+    for (const m of (p.title+p.text+p.choices.map(c=>c.label+c.outcome).join(" ")).matchAll(/\{(\w+)\}/g))
+      if (!PACK_PLACEHOLDERS.has(m[1])) out.push(`${p.id}: placeholder {${m[1]}} tidak dikenali`);
+  }
+  for (const a of PACK_ARCS){ claim(a.id);
+    if (a.stages.length<2) out.push(`${a.id}: peringkat kurang 2`);
+    a.stages.forEach((s,i)=>{
+      if (s.choices.length<2) out.push(`${a.id} peringkat ${i}: pilihan kurang 2`);
+      if (i===0&&(s.text.includes("{prev}")||s.title.includes("{prev}")))
+        out.push(`${a.id}: {prev} pada peringkat pertama`);
+    });
+  }
+  return out;
 }
 /* ===== CERITA UMUR 0–6 =====
    Beat perkembangan bukan lagi skrip tetap ikut umur. Setiap umur
@@ -6040,11 +6272,32 @@ function runEarlyChildhoodAudit(seed:number){
 }
 
 /* Tulis beat tahunan: satu beat utama + paling banyak satu ayat NPC penting. */
-function writeAnnualBeat(g:Game, bigFinance:string, npcNote:string){
+function writeAnnualBeat(g:Game, bigFinanceInput:string|string[], npcNote:string){
+  const bigFinanceNotes = (Array.isArray(bigFinanceInput)?bigFinanceInput:[bigFinanceInput])
+    .filter(Boolean);
+  const bigFinance = bigFinanceNotes.join(" ");
   g.seenStoryTemplateIds = g.seenStoryTemplateIds||[];
   g.recentStoryCategories = g.recentStoryCategories||[];
   g.storyBeatHistory = g.storyBeatHistory||[];
   g.recentEventCategories = g.recentEventCategories||[];
+  delete g.flags.pack_beat_tahun;
+  /* Beat pek: sekali seumur hidup, tidak mengatasi kewangan besar
+     atau milestone Tahun 1/Tingkatan 1, dan tidak serentak popup pek. */
+  if (!bigFinance && g.age>=2 && g.age!==7 && g.age!==13
+      && nextRandom(g)<(g.age<=6?0.30:0.35)){
+    const pack=choosePackBeat(g);
+    if (pack){
+      const support=annualNoteForAge(g.age,npcNote);
+      g.seenStoryTemplateIds.push({id:pack.id,age:g.age});
+      g.recentStoryCategories.push(pack.cat);
+      g.recentStoryCategories=g.recentStoryCategories.slice(-12);
+      g.storyBeatHistory.push({age:g.age,cat:pack.cat,templateId:pack.id});
+      g.storyBeatHistory=g.storyBeatHistory.slice(-160);
+      g.flags.pack_beat_tahun=g.age;
+      addLog(g,`Umur ${g.age}`,pack.text+(support?" "+support:""),"tahun");
+      return;
+    }
+  }
   /* umur 0–6: pool perkembangan + momen keluarga, bukan skrip tetap */
   if (g.age<=6){ writeEarlyAnnualBeat(g,npcNote); return; }
   /* milestone masuk Tahun 1 / sekolah menengah: 5 bingkai berbeza,
@@ -6078,11 +6331,13 @@ function writeAnnualBeat(g:Game, bigFinance:string, npcNote:string){
   const financeTooSoon = bigFinance && g.lastFinanceBeatAge!==null
     && g.age-g.lastFinanceBeatAge<2 && !bigFinance.includes("muflis");
   const beat = chooseStoryBeat(storyCtxFromGame(g), g.seenStoryTemplateIds,
-    g.recentStoryCategories, Math.random, financeTooSoon?"":bigFinance);
+    g.recentStoryCategories, ()=>nextRandom(g), financeTooSoon?"":bigFinance);
   const support = annualNoteForAge(g.age, npcNote);
   if (!beat){ addLog(g,`Umur ${g.age}`,support||`Tahun yang perlahan di ${g.state}.`,"tahun"); return; }
   g.seenStoryTemplateIds.push({id:beat.templateId,age:g.age});
-  g.seenStoryTemplateIds = g.seenStoryTemplateIds.filter(s=>g.age-s.age<=12);
+  /* pruning biasa tidak buang sejarah unik/pek (sekali seumur hidup) */
+  g.seenStoryTemplateIds = g.seenStoryTemplateIds.filter(s=>
+    g.age-s.age<=12 || UNIQUE_STORY_IDS.has(s.id) || s.id.startsWith("pk-"));
   g.recentStoryCategories.push(beat.cat);
   g.recentStoryCategories = g.recentStoryCategories.slice(-12);
   g.storyBeatHistory.push({age:g.age,cat:beat.cat,templateId:beat.templateId,bigFinance:beat.bigFinance});
@@ -6228,11 +6483,12 @@ function offerChance(path:string, s:SpmResult):number {
 function spmEvent(g:Game, repeat=false):PendingEvent {
   const r = computeSpm(g, repeat);
   const slip = r.subjects.map(s=>({subject:s.subject, grade:s.grade}));
-  const certText = r.cert ? "Sijil SPM: LAYAK" : `Sijil SPM: TIDAK LAYAK (Bahasa Melayu gred ${spmGrade(r,"Bahasa Melayu")}, Sejarah gred ${spmGrade(r,"Sejarah")} — kedua-duanya mesti lulus)`;
   const effFlags = { spm_score:r.score, spm_grade:r.category, spm_kategori:r.category,
     spm_sijil:r.cert?"layak":"tidak layak", spm_kredit:r.credits, spm_a:r.aCount,
     spm_subjek:JSON.stringify(r.subjects), spm_percubaan:r.attempts };
   const chain = repeat ? "laluan" : undefined;
+  /* Ayat cerita maksimum 2 ayat pendek — gred/kredit/sijil tidak
+     diulang di sini, itu kerja chip ringkasan dan slip. */
   const frame=milestoneFrame(g,"spm",[
     {id:"dewan",text:"Dewan sekolah bising dengan suara orang banding slip. Nama kau dipanggil, kau jalan ke depan dengan kaki rasa ringan."},
     {id:"pagar",text:"Slip keputusan dah di tangan kau, tapi kau baca dia tepi pagar sekolah dulu, jauh sikit dari orang ramai."},
@@ -6241,19 +6497,69 @@ function spmEvent(g:Game, repeat=false):PendingEvent {
     ...(aliveParent(g)?[{id:"tunggu-luar",text:`${g.mother.alive?"Mak":"Ayah"} tunggu luar pagar dari tadi. Kau baca slip tu sekali lalu, lepas tu baru jalan keluar jumpa dia.`}]:[]),
   ]);
   return {
-    id: repeat?"spm-ulang":"spm", category: repeat?"Ulang SPM · Keputusan":"SPM · Peristiwa Wajib",
-    title: repeat?`Keputusan Ulang SPM (Percubaan ${r.attempts})`:"Keputusan SPM Keluar",
-    text:`${frame.text} Kategori: ${r.category}. ${certText}. Kredit: ${r.credits} daripada 8 subjek · ${r.aCount} A. ${aliveParent(g)?`${g.mother.alive?"Mak":"Ayah"} tunggu dengan senyuman yang cuba disorokkan.`:"Kau tarik nafas panjang dan fikir langkah seterusnya."} Lepas ni cikgu kaunseling akan semak slip ni subjek demi subjek.`,
-    slip, slipNote:`Kredit: C ke atas · Lulus: D ke atas · ${r.credits} kredit · ${r.aCount} A · ${r.cert?"Sijil layak":"Tiada sijil"}.`,
+    id: repeat?"spm-ulang":"spm",
+    category: repeat?`Ulang SPM · Percubaan ${r.attempts}`:"SPM · Peristiwa Wajib",
+    title: repeat?"Keputusan Ulang SPM":"Keputusan SPM Keluar",
+    text:frame.text,
+    slip, slipNote:"Kredit = C ke atas",
     choices:[
-      {label:"Terima keputusan, rancang langkah seterusnya",outcome:`Keputusan direkod: ${r.category}, ${r.cert?"sijil layak":"tiada sijil"}, ${r.credits} kredit. Sekarang pilih laluan yang kau memang layak.`,
+      {label:"Terima keputusan",outcome:`Keputusan direkod: ${r.category}, ${r.cert?"sijil layak":"tiada sijil"}, ${r.credits} kredit. Sekarang pilih laluan yang kau memang layak.`,
        eff:{stats:{disiplin:3,kepintaran:1,kebahagiaan:r.cert?3:-2},flags:effFlags,chain}},
-      {label:"Raikan / tenangkan diri dengan keluarga",outcome:`Apa pun keputusannya (${r.category}), keluarga tetap keluarga. Esok fikir laluan.`,
+      {label:r.cert?"Raikan dengan keluarga":"Tenangkan diri dengan keluarga",outcome:`Apa pun keputusannya (${r.category}), keluarga tetap keluarga. Esok fikir laluan.`,
        eff:{parent:5,stats:{kebahagiaan:r.cert?6:2},flags:effFlags,chain}},
-      ...(g.friend.alive&&g.friendMet?[{label:`Lepak dengan ${g.friendShort} dulu`,outcome:`Kau dan ${g.friendShort} banding slip, gelak pasal subjek yang sama-sama sangkut. Lega sikit.`,
+      ...(g.friend.alive&&g.friendMet?[{label:`Lepak dengan ${g.friendShort}`,outcome:`Kau dan ${g.friendShort} banding slip, gelak pasal subjek yang sama-sama sangkut. Lega sikit.`,
        eff:{friend:5,stats:{kebahagiaan:4},flags:effFlags,chain}}]:[]),
     ],
   };
+}
+/* Ringkasan kad SPM diterbitkan daripada slip semasa render, jadi
+   kad lama dalam simpanan pun ringkas tanpa ubah keputusan/gred.
+   Peraturan sama: kredit C ke atas, A termasuk A−, sijil hanya bila
+   Bahasa Melayu dan Sejarah dua-dua lulus (D ke atas). */
+function isSpmCard(ev:PendingEvent):boolean {
+  return ev.id==="spm" || ev.id==="spm-ulang";
+}
+function spmCardSummary(ev:PendingEvent){
+  const slip = ev.slip||[];
+  const grade = (n:string)=>slip.find(s=>s.subject===n)?.grade||"—";
+  const pass = (gr:string)=>!!gr && gr!=="—" && gr!=="E";
+  const credit = (gr:string)=>["A+","A","A−","A-","B+","B","C+","C"].includes(gr);
+  const bm = grade("Bahasa Melayu"), sj = grade("Sejarah");
+  const cert = pass(bm) && pass(sj);
+  const credits = slip.filter(s=>credit(s.grade)).length;
+  const aCount = slip.filter(s=>/^A/.test(String(s.grade||"").trim())).length;
+  const category = !cert ? "Gagal"
+    : credits<=3 || !credit(bm) ? "Lemah"
+    : credits>=7 && aCount>=4 ? "Cemerlang"
+    : credits>=6 || aCount>=2 ? "Baik" : "Sederhana";
+  const attempts = Number(/Percubaan\s*(\d+)/.exec(`${ev.title} ${ev.category}`)?.[1]||0);
+  return { bm, sj, cert, credits, aCount, category, attempts,
+    total:slip.length||8, bmPass:pass(bm), sjPass:pass(sj) };
+}
+function spmCertLine(ev:PendingEvent):string {
+  const s = spmCardSummary(ev);
+  return s.cert
+    ? `Bahasa Melayu ${s.bm} dan Sejarah ${s.sj}, dua-dua lulus.`
+    : `Bahasa Melayu ${s.bm}, ${s.bmPass?"lulus":"tak lulus"}. Sejarah ${s.sj}, ${s.sjPass?"lulus":"tak lulus"}.`;
+}
+/* Kad lama: ayat panjang gaya laporan diganti 2 ayat pendek.
+   Ibu bapa hanya disebut bila masih hidup dalam state. */
+function spmCardStory(g:Game, ev:PendingEvent):string {
+  if (!/Kategori:|Sijil SPM:|Kredit:/.test(ev.text)) return ev.text;
+  const parent = g.mother?.alive ? "Mak" : g.father?.alive ? "Ayah" : null;
+  const first = ev.id==="spm-ulang"
+    ? "Slip ulang SPM dah di tangan kau."
+    : "Cikgu hulur slip depan kelas.";
+  return parent
+    ? `${first} ${parent} tunggu di luar pagar sekolah.`
+    : `${first} Kau baca slip tu perlahan-lahan.`;
+}
+/* Label butang kad lama dipendekkan masa render; kesan pilihan sama. */
+function spmCardChoiceLabel(label:string, cert:boolean):string {
+  if (label.startsWith("Terima keputusan")) return "Terima keputusan";
+  if (label.includes("dengan keluarga"))
+    return cert ? "Raikan dengan keluarga" : "Tenangkan diri dengan keluarga";
+  return label.replace(/\s+dulu$/,"");
 }
 
 /* Kiraan A masukkan A−, A dan A+ — slip lama yang tersimpan pun
@@ -11919,11 +12225,16 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                 ? "pop result-card relative flex w-full max-w-[448px] flex-col overflow-hidden rounded-3xl shadow-2xl"
                 : "pop relative w-full max-w-[448px] overflow-hidden rounded-3xl p-5 pt-7 shadow-2xl"}
               style={{background:"#fffdf4",border:"2px solid var(--gold)"}}>
-              <p className={isResultEvent(game.pending)
+              {/* Kad SPM: badge kecil di atas tengah, tidak bertindih tajuk. */}
+              <p className={isSpmCard(game.pending)
+                  ? "mx-auto mb-1 shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-white"
+                  : isResultEvent(game.pending)
                   ? "absolute right-0 top-0 rounded-bl-2xl px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide text-white"
                   : "absolute right-0 top-0 rounded-bl-2xl px-3.5 py-1.5 text-[11px] font-extrabold uppercase tracking-wide text-white"}
                 style={{background:"var(--orange)"}}>
-                {naturalText(game.pending.category.replace(/^(?:Arc|Kisah) Kawan & Hutang · /,"").replace(/^(?:Arc|Kisah) /,""))}
+                {isSpmCard(game.pending)
+                  ? (game.pending.id==="spm-ulang" ? "Ulang SPM" : "SPM")
+                  : naturalText(game.pending.category.replace(/^(?:Arc|Kisah) Kawan & Hutang · /,"").replace(/^(?:Arc|Kisah) /,""))}
               </p>
               {/* Kad keputusan: isi/slip dalam kawasan ini sahaja yang
                   boleh skrol dalaman bila skrin sangat rendah. */}
@@ -11933,12 +12244,35 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                   : "text-center text-5xl leading-none"} aria-hidden>{eventIcon(game.pending.category)}</p>
               <h2 className={isResultEvent(game.pending)
                   ? "result-title text-center font-extrabold"
-                  : "mt-2 text-center text-[clamp(1.3rem,6vw,1.6rem)] font-extrabold leading-tight"}>{naturalText(game.pending.title)}</h2>
+                  : "mt-2 text-center text-[clamp(1.3rem,6vw,1.6rem)] font-extrabold leading-tight"}>{naturalText(isSpmCard(game.pending)
+                  ? game.pending.title.replace(/\s*\(Percubaan\s*\d+\)\s*/,"")
+                  : game.pending.title)}</h2>
               <p className={isResultEvent(game.pending)
                   ? "result-text text-center"
-                  : "mt-2 text-center text-[15px] leading-relaxed"}>{game.pending.slip
+                  : "mt-2 text-center text-[15px] leading-relaxed"}>{isSpmCard(game.pending)
+                  ? naturalText(spmCardStory(game, game.pending))
+                  : game.pending.slip
                   ? fixACountText(naturalText(game.pending.text), game.pending.slip)
                   : naturalText(game.pending.text)}</p>
+              {isSpmCard(game.pending) && game.pending.slip && (()=>{ const s=spmCardSummary(game.pending);
+                const chips=[s.category, s.cert?"Sijil layak":"Tiada sijil",
+                  `${s.credits}/${s.total} kredit`, `${s.aCount} A`,
+                  ...(game.pending.id==="spm-ulang" ? [`Percubaan ${s.attempts||2}`] : [])];
+                return (<>
+                  <div className="mt-2 flex flex-wrap justify-center gap-1.5">
+                    {chips.map((chip,i)=>(
+                      <span key={chip} className="rounded-full px-2.5 py-1 text-[11px] font-extrabold leading-none"
+                        style={i===0
+                          ? {background:s.category==="Gagal"||s.category==="Lemah" ? "#fde8e4"
+                              : s.category==="Sederhana" ? "var(--gold-soft)" : "#e2f4e6",
+                             color:s.category==="Gagal"||s.category==="Lemah" ? "var(--danger)"
+                              : s.category==="Sederhana" ? "#7a5b00" : "#0e6b4f"}
+                          : {background:"var(--surface2)",color:"var(--navy)",border:"1px solid var(--line)"}}>{chip}</span>
+                    ))}
+                  </div>
+                  <p className="mt-1.5 text-center text-[12px] font-semibold leading-snug"
+                    style={{color:"var(--muted)"}}>{spmCertLine(game.pending)}</p>
+                </>); })()}
 
               {game.pending.slip && (
                 <div className="mono result-slip rounded-2xl" style={{background:"var(--surface2)",border:"1.5px dashed #b9c8ba"}}>
@@ -11952,7 +12286,9 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                       </div>
                     ))}
                   </div>
-                  {game.pending.slipNote && <p className="result-slip-note">{fixACountText(naturalText(game.pending.slipNote), game.pending.slip)}</p>}
+                  {game.pending.slipNote && <p className="result-slip-note">{isSpmCard(game.pending)
+                    ? "Kredit = C ke atas"
+                    : fixACountText(naturalText(game.pending.slipNote), game.pending.slip)}</p>}
                 </div>
               )}
               </div>
@@ -11971,7 +12307,9 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                       <span className="min-w-0">
                         <span className={isResultEvent(game.pending)
                           ? "result-choice-label block font-extrabold"
-                          : "block text-[15px] font-extrabold leading-snug"}>{naturalText(c.label)}</span>
+                          : "block text-[15px] font-extrabold leading-snug"}>{isSpmCard(game.pending)
+                          ? spmCardChoiceLabel(naturalText(c.label), spmCardSummary(game.pending).cert)
+                          : naturalText(c.label)}</span>
                         {c.sub && <span className={isResultEvent(game.pending)
                           ? "result-choice-sub mt-0.5 block text-white/85"
                           : "mt-0.5 block text-xs text-white/85"}>{naturalText(c.sub)}</span>}
