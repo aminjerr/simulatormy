@@ -1,6 +1,11 @@
 HidupKuMY - Fail Penuh
-Versi app: 3.0.1
+Versi app: 3.0.2 welcome page
 Tarikh zip: 26 Disember 2026
+
+YANG BAHARU
+- App buka pada welcome page dahulu.
+- Warna bahagian atas sama dengan header hijau gelap.
+- Safe area iOS untuk notch, Dynamic Island dan home indicator.
 
 ISI FOLDER
 - index.html: app siap jalan, satu fail compiled.
