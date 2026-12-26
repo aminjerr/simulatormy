@@ -8,8 +8,13 @@ import {
 import logoUrl from "container:///mnt/data/src/assets/7f1415e45bc3a2b4-hidupku_logo_cutout.png";
 import { PACK_BEATS } from "./storyPack";
 import { PACK_POPUPS, PACK_ARCS, parseEffCode } from "./storyPack2";
+import { CONTEXT_BEATS, roadExposure, roadOutcome } from "./storyPack3";
 
-const APP_VERSION = "3.1.0";
+const APP_VERSION = "3.3.2";
+/* ISU-01: QA hanya muncul dengan ?debug=1 — UI awam tiada menu,
+   nombor semakan atau butang semakan QA secara lalai. */
+const DEBUG_QA = typeof window!=="undefined"
+  && new URLSearchParams(window.location.search).get("debug")==="1";
 
 /* Logo rasmi HidupKu MY — arah Jalan Hidup: jalan berliku kuning kunyit
    dari titik krim ke matahari oren bata, daun hijau dan corak tenunan.
@@ -24,9 +29,8 @@ function BrandMark({className}:{className:string}) {
 }
 function BrandWordmark({className}:{className:string}) {
   return (
-    <span className={`whitespace-nowrap font-extrabold leading-none tracking-tight ${className}`}>
-      hidupku{" "}
-      <span className="align-top text-[0.42em] font-extrabold tracking-[0.14em]" style={{color:"#ff8a3d"}}>MY</span>
+    <span className={`inline-block max-w-full overflow-hidden text-ellipsis whitespace-nowrap align-bottom font-extrabold leading-none tracking-tight ${className}`}>
+      HidupKu<span style={{color:"#ff8a3d"}}>MY</span>
     </span>
   );
 }
@@ -113,13 +117,17 @@ function pickDistinctName(pool:string[], forbidden:Set<string>, rng:()=>number):
   return `${cleanPool[0]} ${cleanPool[1]||cleanPool[0]}`.trim();
 }
 function composePersonName(group:NamaKumpulan, gender:string, given:string,
-  fatherFirst:string, surname:string):string {
+  fatherFirst:string, surname:string, religion?:Religion):string {
   switch(group){
     case "Melayu": return `${given} ${gender==="Lelaki"?"bin":"binti"} ${fatherFirst}`;
     case "Cina": return `${surname} ${given}`;
     case "India": return `${given} ${gender==="Lelaki"?"a/l":"a/p"} ${fatherFirst}`;
     case "Sabah": return surname ? `${given} ${surname}` : `${given} ${fatherFirst}`;
-    case "Sarawak": return `${given} Anak ${fatherFirst}`;
+    /* ISU-05: Sarawak Muslim guna bin/binti — patronimik Anak/ak
+       hanya untuk pool nama bukan Muslim. */
+    case "Sarawak": return religion==="Islam"
+      ? `${given} ${gender==="Lelaki"?"bin":"binti"} ${fatherFirst}`
+      : `${given} Anak ${fatherFirst}`;
   }
 }
 function givenPoolFor(group:NamaKumpulan, religion:Religion, gender:string):string[] {
@@ -181,9 +189,9 @@ function buildPersonName(group:NamaKumpulan, religion:Religion, gender:string,
     reserveNames(forbidden,patronymic);
     fatherFirst = patronymic;
   }
-  let full = composePersonName(group,gender,given,fatherFirst,surname);
-  /* Sarawak: sebahagian keluarga guna "ak" berbanding "Anak" */
-  if (group==="Sarawak" && rng()<0.35) full = full.replace(" Anak "," ak ");
+  let full = composePersonName(group,gender,given,fatherFirst,surname,religion);
+  /* Sarawak bukan Muslim: sebahagian keluarga guna "ak" berbanding "Anak" */
+  if (group==="Sarawak" && religion!=="Islam" && rng()<0.35) full = full.replace(" Anak "," ak ");
   return {given, fatherFirst, surname, patronymic, full};
 }
 
@@ -196,14 +204,16 @@ type Identity = {
   religion:Religion; religiosity:number; familyOpenness:number; practices:string[];
   motherReligion:Religion; fatherReligion:Religion;
 };
-function childFullName(id:Pick<Identity,"fatherGroup"|"fatherFirst"|"surname">, gender:string, given:string):string {
+function childFullName(id:Pick<Identity,"fatherGroup"|"fatherFirst"|"surname"> & {religion?:Religion}, gender:string, given:string):string {
   const lelaki = gender==="Lelaki";
   switch(id.fatherGroup){
     case "Melayu": return `${given} ${lelaki?"bin":"binti"} ${id.fatherFirst}`;
     case "Cina": return `${id.surname} ${given}`;
     case "India": return `${given} ${lelaki?"a/l":"a/p"} ${id.fatherFirst}`;
     case "Sabah": return `${given} ${id.fatherFirst}`; /* cth Melvin Peter, ayah Peter Sumin */
-    case "Sarawak": return `${given} Anak ${id.fatherFirst}`;
+    case "Sarawak": return id.religion==="Islam"
+      ? `${given} ${lelaki?"bin":"binti"} ${id.fatherFirst}`
+      : `${given} Anak ${id.fatherFirst}`;
   }
 }
 function parentNames(group:NamaKumpulan, religion?:Religion,
@@ -264,8 +274,8 @@ function generateFamily(asal:AsalNama, gender:string, manualName:string,
   const given = forbidden.has(nameKey(pool[givenIdx%pool.length]))
     ? pickDistinctName(pool,forbidden,rng) : pool[givenIdx%pool.length];
   givenIdx = givenIdx % pool.length;
-  const base = { fatherGroup, fatherFirst:father.given, surname:father.surname };
   const profile = religionProfile(manual && inferReligionFromName(manual)==="Islam" ? "Islam" : religion, rng);
+  const base = { fatherGroup, fatherFirst:father.given, surname:father.surname, religion:profile.religion };
   return {
     playerName: manual || childFullName(base, gender, given),
     playerShort: manual ? givenPartOf(manual,fatherGroup).split(" ")[0] : given.split(" ")[0],
@@ -442,7 +452,7 @@ type SpmSubject = { subject:string; grade:string; mark:number };
 type SpmResult = { category:SpmCat; cert:boolean; credits:number; aCount:number; score:number; attempts:number; subjects:SpmSubject[] };
 
 type Job = { title:string; salary:number; yearsExp:number; formal:boolean };
-type Studying = { path:string; label:string; yearsLeft:number; totalYears:number; yearlyLoan:number; yearlyNet:number; funding?:string };
+type Studying = { path:string; label:string; yearsLeft:number; totalYears:number; yearlyLoan:number; yearlyNet:number; funding?:string; bidangPengajian?:string };
 
 type Effects = {
   stats?: Partial<Stats>; cash?: number; kwsp?: number; ptptn?: number;
@@ -450,7 +460,7 @@ type Effects = {
   flags?: Record<string,string|number|boolean>;
   schedule?: {age:number; id:string}[]; arcStage?: string;
   status?: string; job?: Job | null; studying?: Studying | null;
-  salaryMult?: number; chain?: string; qualification?: string;
+  salaryMult?: number; chain?: string; qualification?: string; bidangPengajian?: string;
   debtFamily?: number; financeMode?: string;
   spouse?: "kahwin"|"tunang"; child?: boolean;
 };
@@ -472,8 +482,10 @@ type Game = {
   unemployedYears:number; financeMode:string;
   job:Job|null; lastJob:string|null; retired:boolean;
   studying:Studying|null; path:string|null;
-  spm:SpmResult|null; qualification:string; studyBoost:number;
+  spm:SpmResult|null; qualification:string; bidangPengajian?:string|null; studyBoost:number;
   mother:Person; father:Person; friend:Person; friendMet:boolean; friendTrait:Trait;
+  /* ISU-01: sifat rahsia yang telah terbongkar melalui cerita */
+  revealedTraits?:string[];
   flags:Record<string,string|number|boolean>;
   arcStage:string; scheduled:{age:number; id:string}[]; eventQueue:string[];
   seen:string[]; lastSeen:Record<string,number>;
@@ -877,30 +889,42 @@ const INTERESTS = ["Bola sepak","Memasak","Muzik","Membaca","Berkebun","Memancin
 
 /* 24 pekerjaan Malaysia: kelayakan minimum + gaji mula median sebulan (konfigurasi permainan) */
 const JOBS20:{title:string;qual:string;monthly:number;formal:boolean}[] = [
-  {title:"Doktor",qual:"Ijazah",monthly:5200,formal:true},
-  {title:"Peguam",qual:"Ijazah",monthly:4200,formal:true},
-  {title:"Arkitek",qual:"Ijazah",monthly:4000,formal:true},
-  {title:"Jurutera",qual:"Ijazah",monthly:3800,formal:true},
-  {title:"Software Developer",qual:"Ijazah",monthly:3900,formal:true},
-  {title:"Akauntan",qual:"Ijazah",monthly:3600,formal:true},
+  {title:"Doktor Pelatih",qual:"Ijazah",monthly:4300,formal:true},
+  {title:"Peguam Pelatih",qual:"Ijazah",monthly:3000,formal:true},
+  {title:"Arkitek Siswazah",qual:"Ijazah",monthly:3000,formal:true},
+  {title:"Jurutera Siswazah",qual:"Ijazah",monthly:3000,formal:true},
+  {title:"Software Developer Muda",qual:"Ijazah",monthly:3000,formal:true},
+  {title:"Eksekutif Akaun Muda",qual:"Ijazah",monthly:2800,formal:true},
   {title:"Pegawai Bank",qual:"Ijazah",monthly:3400,formal:true},
   {title:"Guru",qual:"Ijazah",monthly:3200,formal:true},
   {title:"Penjawat Awam",qual:"Diploma",monthly:2600,formal:true},
   {title:"Jururawat",qual:"Diploma",monthly:2500,formal:true},
-  {title:"Juruteknik",qual:"Sijil Kemahiran",monthly:2300,formal:true},
+  {title:"Pembantu Juruteknik",qual:"Sijil Kemahiran",monthly:2000,formal:true},
   {title:"Polis",qual:"SPM",monthly:2100,formal:true},
   {title:"Tentera",qual:"SPM",monthly:2100,formal:true},
-  {title:"Chef",qual:"Sijil Kemahiran",monthly:2400,formal:true},
-  {title:"Peniaga",qual:"SPM",monthly:2200,formal:false},
-  {title:"Usahawan",qual:"SPM",monthly:2600,formal:false},
-  {title:"Freelancer",qual:"Diploma",monthly:2400,formal:false},
+  {title:"Pembantu Chef",qual:"Sijil Kemahiran",monthly:2150,formal:true},
+  {title:"Kerani Pentadbiran",qual:"SPM",monthly:2000,formal:true},
+  {title:"Jurujual",qual:"SPM",monthly:2100,formal:true},
+  {title:"Eksekutif Pemasaran Muda",qual:"Diploma",monthly:2400,formal:true},
   {title:"Pemandu",qual:"SPM",monthly:2000,formal:true},
   {title:"Pekerja Kilang",qual:"Tiada SPM",monthly:1750,formal:true},
   {title:"Pembantu Kedai",qual:"Tiada SPM",monthly:1720,formal:true},
-  {title:"Rider Penghantar",qual:"Tiada SPM",monthly:1900,formal:false},
-  {title:"Petani",qual:"Tiada SPM",monthly:1600,formal:false},
-  {title:"Nelayan",qual:"Tiada SPM",monthly:1650,formal:false},
+  {title:"Rider Tetap",qual:"Tiada SPM",monthly:1900,formal:true},
+  {title:"Operator Kilang",qual:"Tiada SPM",monthly:1750,formal:true},
+  {title:"Pembantu Gudang",qual:"Tiada SPM",monthly:1800,formal:true},
   {title:"Pengawal Keselamatan",qual:"SPM",monthly:1850,formal:true},
+  {title:"Ahli Farmasi",qual:"Ijazah",monthly:3600,formal:true},
+  {title:"Doktor Pergigian",qual:"Ijazah",monthly:4500,formal:true},
+  {title:"Guru Tadika",qual:"Diploma",monthly:2100,formal:true},
+  {title:"Pelukis Pelan",qual:"Diploma",monthly:2400,formal:true},
+  {title:"Pembantu Akaun",qual:"Diploma",monthly:2300,formal:true},
+  {title:"Pereka Grafik",qual:"Diploma",monthly:2400,formal:true},
+  {title:"Eksekutif Operasi Muda",qual:"Diploma",monthly:2400,formal:true},
+  {title:"Penyelia",qual:"Diploma",monthly:2500,formal:true},
+  {title:"Pegawai Khidmat Pelanggan",qual:"SPM",monthly:2000,formal:true},
+  {title:"Pembantu Sokongan IT",qual:"Sijil Kemahiran",monthly:2150,formal:true},
+  {title:"Pembantu Jahitan",qual:"Sijil Kemahiran",monthly:1900,formal:true},
+  {title:"Jurukecantikan",qual:"Sijil Kemahiran",monthly:2000,formal:true},
 ];
 const QUAL_RANK:Record<string,number> = {"Tiada SPM":0,"SPM":1,"Sijil Kemahiran Asas":1,
   "Sijil Kemahiran":2,"STPM":2,"Matrikulasi":2,"Diploma":3,"Ijazah":4,"Pascasiswazah":5};
@@ -909,6 +933,665 @@ function salaryForQual(qual:string, rng:Rng, state:string):number {
   const [lo,hi] = salaryRangeMonthly(qual);
   const mult = HIGH_COST.includes(state)?1.15:MID_COST.includes(state)?1:0.92;
   return Math.max(ECON.gajiMinimum, Math.round((lo+rng()*(hi-lo))*mult/10)*10)*12;
+}
+
+/* ===== Keselarasan sijil kelayakan ↔ kerja =====
+   Registry tunggal: setiap jawatan dalam kod ada kelayakan minimum.
+   Peraturan keras: peringkat kerja ≤ peringkat kelayakan, kecuali
+   jambatan pengalaman (≥8 tahun, satu peringkat, tidak terkawal). */
+const VALID_QUALS = ["Tiada SPM","SPM","Sijil Kemahiran Asas","Sijil Kemahiran",
+  "STPM","Matrikulasi","Diploma","Ijazah","Pascasiswazah"];
+const QUAL_BY_RANK = ["Tiada SPM","SPM","Sijil Kemahiran","Diploma","Ijazah","Pascasiswazah"];
+const JOB_TIER:Record<string,string> = {
+  "Doktor Pakar":"Pascasiswazah","Peguam Kanan":"Pascasiswazah",
+  "Arkitek Kanan":"Pascasiswazah","Pensyarah":"Pascasiswazah","Pensyarah Muda":"Pascasiswazah",
+  "Doktor":"Ijazah","Doktor Pelatih":"Ijazah","Pegawai Perubatan":"Ijazah",
+  "Peguam":"Ijazah","Peguam Pelatih":"Ijazah",
+  "Arkitek":"Ijazah","Arkitek Siswazah":"Ijazah",
+  "Jurutera":"Ijazah","Jurutera Siswazah":"Ijazah","Jurutera Kanan":"Ijazah",
+  "Software Developer":"Ijazah","Software Developer Muda":"Ijazah",
+  "Software Developer Kanan":"Ijazah",
+  "Akauntan":"Ijazah","Eksekutif Akaun Muda":"Ijazah","Akauntan Kanan":"Ijazah",
+  "Pegawai Bank":"Ijazah","Guru":"Ijazah",
+  "Jururawat":"Diploma","Penjawat Awam":"Diploma",
+  "Eksekutif Pemasaran Muda":"Diploma","Eksekutif Pemasaran":"Diploma",
+  "Pengurus Pemasaran":"Diploma","Jurulatih":"Diploma","Demi Chef":"Diploma",
+  "Pengurus Pejabat":"Diploma","Pengurus Jualan":"Diploma",
+  "Juruteknik":"Sijil Kemahiran","Juruteknik Kanan":"Sijil Kemahiran",
+  "Chef":"Sijil Kemahiran","Sous Chef":"Sijil Kemahiran",
+  "Chef de Partie":"Sijil Kemahiran","Tukang Masak":"Sijil Kemahiran",
+  "Mekanik Bengkel":"Sijil Kemahiran","Pembantu Mekanik":"Sijil Kemahiran",
+  "Ketua Mekanik":"Sijil Kemahiran",
+  "Pendawai Elektrik":"Sijil Kemahiran","Pembantu Pendawai Elektrik":"Sijil Kemahiran",
+  "Pendawai Elektrik Kanan":"Sijil Kemahiran",
+  "Pembantu Tadbir":"STPM","Kerani Kanan":"STPM","Eksekutif Jualan":"STPM",
+  "Pembantu Jualan":"Matrikulasi","Jurujual":"SPM",
+  "Pembantu Bengkel":"Sijil Kemahiran Asas","Pembantu Juruteknik":"Sijil Kemahiran Asas",
+  "Pembantu Chef":"Sijil Kemahiran Asas",
+  "Polis":"SPM","Tentera":"SPM","Pemandu":"SPM",
+  "Pengawal Keselamatan":"SPM","Kerani Pentadbiran":"SPM",
+  "Pekerja Kilang":"Tiada SPM","Operator Kilang":"Tiada SPM","Pembantu Kedai":"Tiada SPM",
+  "Rider Tetap":"Tiada SPM","Pembantu Gudang":"Tiada SPM",
+  "Pekerja Pembersihan":"Tiada SPM","Pembantu Dapur":"Tiada SPM",
+  "Ahli Farmasi":"Ijazah","Doktor Pergigian":"Ijazah",
+  "Guru Tadika":"Diploma","Pelukis Pelan":"Diploma","Pembantu Akaun":"Diploma",
+  "Pereka Grafik":"Diploma","Eksekutif Operasi Muda":"Diploma","Penyelia":"Diploma",
+  "Pegawai Khidmat Pelanggan":"SPM",
+  "Pembantu Sokongan IT":"Sijil Kemahiran","Pembantu Jahitan":"Sijil Kemahiran",
+  "Jurukecantikan":"Sijil Kemahiran",
+};
+const REGULATED_JOBS = new Set(["Doktor","Doktor Pelatih","Pegawai Perubatan",
+  "Doktor Pakar","Peguam","Peguam Pelatih","Peguam Kanan",
+  "Arkitek","Arkitek Siswazah","Arkitek Kanan",
+  "Jurutera","Jurutera Siswazah","Jurutera Kanan",
+  "Akauntan","Eksekutif Akaun Muda","Akauntan Kanan","Guru",
+  "Pensyarah","Pensyarah Muda","Jururawat","Polis","Tentera",
+  "Ahli Farmasi","Doktor Pergigian","Guru Tadika"]);
+const NONFORMAL_JOBS = new Set(["Freelancer","Peniaga","Usahawan","Rider Penghantar",
+  "Rider Penghantar (tidak formal)","Petani","Nelayan"]);
+/* ===== Mod kerja, bukan jawatan =====
+   Freelancer ialah mod kerja (freelance/gig sambil cari kerja tetap
+   atau buka perniagaan), BUKAN jawatan makan gaji dan tidak terikat
+   peringkat kelayakan. Peniaga/Usahawan = perniagaan sendiri
+   (Usahawan hanya label bila bisnes sudah berskala), Rider
+   Penghantar = gig, Petani/Nelayan = kerja sendiri tidak formal.
+   Gelaran ini tiada dalam JOB_TIER/JOBS20/assignJob/tawaran — ia
+   hanya wujud melalui laluan mod masing-masing (financeMode gig /
+   flags.ada_bisnes). Save lama yang menyimpannya sebagai job.title
+   ditukar kepada mod dalam repairPlayer/NpcJobAlignment. */
+const NON_JOB_TITLES = NONFORMAL_JOBS;
+const isNonJobTitle = (t:string|null|undefined) =>
+  !!t && NON_JOB_TITLES.has(String(t).replace(/\s*\(dekat rumah\)\s*$/,"").trim());
+/* Anggaran pendapatan freelance sebulan ikut kelayakan/bidang —
+   tak tetap, tiada KWSP majikan, bukan gaji. SPM pun boleh freelance. */
+function freelanceMonthlyCap(qual:string):number {
+  switch(sanitizeQual(qual)){
+    case "Pascasiswazah": return 3200;
+    case "Ijazah": return 2800;
+    case "Diploma": return 2300;
+    case "Sijil Kemahiran": return 2000;
+    case "Sijil Kemahiran Asas": case "STPM": case "Matrikulasi": return 1900;
+    case "SPM": return 1800;
+    default: return 1600;
+  }
+}
+function freelanceMonthlyBase(qual:string):number {
+  switch(sanitizeQual(qual)){
+    case "Pascasiswazah": return 1900;
+    case "Ijazah": return 1650;
+    case "Diploma": return 1350;
+    case "Sijil Kemahiran": return 1150;
+    case "Sijil Kemahiran Asas": case "STPM": case "Matrikulasi": return 1050;
+    case "SPM": return 950;
+    default: return 800;
+  }
+}
+function freelanceFieldLabel(qual:string, talent?:string):string {
+  const t = String(talent||"").trim();
+  if (t && t!=="Bakat") return t.toLowerCase();
+  switch(sanitizeQual(qual)){
+    case "Ijazah": case "Pascasiswazah": return "rekaan, penulisan dan teknikal";
+    case "Diploma": return "rekaan dan perkhidmatan";
+    case "Sijil Kemahiran": case "Sijil Kemahiran Asas": return "teknikal dan perkhidmatan";
+    default: return "perkhidmatan dan projek kecil";
+  }
+}
+const qualRank = (q:string) => QUAL_RANK[q] ?? 0;
+const sanitizeQual = (q:any, fallback="Tiada SPM") =>
+  VALID_QUALS.includes(q) ? q as string : fallback;
+function jobTier(title:string|null|undefined):string|null {
+  return title ? (JOB_TIER[title] ?? null) : null;
+}
+const jobTierRank = (title:string|null|undefined) => {
+  const t = jobTier(title); return t===null ? -1 : qualRank(t);
+};
+const jobFormal = (title:string) => !NONFORMAL_JOBS.has(title);
+/* ===== Bidang pengajian =====
+   Kelayakan generik tidak cukup: Diploma Kejururawatan bukan Diploma
+   Pemasaran. Setiap jawatan ditag kumpulan bidang; profesion
+   terkawal/bidang khusus hanya untuk bidang yang betul, kerja umum
+   terbuka untuk semua. Bidang direkod pada pemain, pengajian semasa
+   dan NPC, dan dipapar spesifik di mana-mana kelayakan disebut. */
+const BIDANG_BY_QUAL:Record<string,string[]> = {
+  "Sijil Kemahiran Asas":["Kulinari","Automotif","Elektrikal","Jahitan dan Fesyen","Kecantikan","Sokongan IT"],
+  "Sijil Kemahiran":["Kulinari","Automotif","Elektrikal","Jahitan dan Fesyen","Kecantikan","Sokongan IT"],
+  "Diploma":["Kejururawatan","Pemasaran","Perniagaan","Perakaunan","Kejuruteraan",
+    "Teknologi Maklumat","Pendidikan Awal Kanak-kanak","Senibina","Kulinari","Pentadbiran"],
+  "Ijazah":["Perubatan","Farmasi","Pergigian","Guaman","Kejuruteraan","Perakaunan",
+    "Pendidikan","Sains Komputer","Perniagaan","Senibina","Kejururawatan","Pentadbiran"],
+  "Pascasiswazah":[],
+};
+const ALL_BIDANG = [...new Set(Object.values(BIDANG_BY_QUAL).flat()
+  .concat(["Umum"]))];
+const isValidBidang = (b:any):b is string =>
+  typeof b==="string" && ALL_BIDANG.includes(b);
+function qualDisplay(qual:string, bidang?:string|null):string {
+  const q = sanitizeQual(qual, qual||"Tiada SPM");
+  if (!bidang || bidang==="Umum") return q;
+  if (["Sijil Kemahiran Asas","Sijil Kemahiran","Diploma","Ijazah","Pascasiswazah"].includes(q))
+    return `${q} ${bidang}`;
+  return q;
+}
+function defaultBidangForQual(qual:string):string|null {
+  if (qual==="Diploma"||qual==="Ijazah"||qual==="Pascasiswazah") return "Pentadbiran";
+  if (qual==="Sijil Kemahiran"||qual==="Sijil Kemahiran Asas") return "Umum";
+  return null;
+}
+/* Kerja umum: terbuka merentas bidang pada peringkatnya. */
+const UMUM_JOBS = new Set(["Kerani Pentadbiran","Pembantu Tadbir","Pegawai Khidmat Pelanggan",
+  "Eksekutif Operasi Muda","Penyelia","Pembantu Jualan","Jurujual","Polis","Tentera",
+  "Pemandu","Pengawal Keselamatan","Pekerja Kilang","Operator Kilang","Pembantu Kedai",
+  "Rider Tetap","Pembantu Gudang","Pekerja Pembersihan","Pembantu Dapur",
+  "Pensyarah Muda","Pensyarah"]);
+const cleanJobTitle = (t:string|null|undefined) =>
+  String(t||"").replace(/\s*\(dekat rumah\)\s*$/,"").trim();
+/* Bidang yang dibenarkan untuk jawatan ini; null = umum/semua bidang. */
+function jobBidangRequirement(title:string|null|undefined):string[]|null {
+  const t = cleanJobTitle(title);
+  if (!t || UMUM_JOBS.has(t)) return null;
+  if (t==="Jururawat") return ["Kejururawatan"];
+  if (["Doktor Pelatih","Pegawai Perubatan","Doktor Pakar","Doktor"].includes(t)) return ["Perubatan"];
+  if (t==="Doktor Pergigian") return ["Pergigian"];
+  if (t==="Ahli Farmasi") return ["Farmasi"];
+  if (t.startsWith("Peguam")) return ["Guaman"];
+  if (t.startsWith("Arkitek")||t==="Pelukis Pelan") return ["Senibina"];
+  if (t.startsWith("Jurutera")) return ["Kejuruteraan"];
+  if (t.includes("Juruteknik")) return ["Kejuruteraan","Elektrikal"];
+  if (t.includes("Pendawai Elektrik")) return ["Elektrikal","Kejuruteraan"];
+  if (t==="Guru Tadika") return ["Pendidikan Awal Kanak-kanak"];
+  if (t==="Guru") return ["Pendidikan"];
+  if (t==="Jurulatih") return ["Pendidikan","Pendidikan Awal Kanak-kanak"];
+  if (["Pembantu Chef","Tukang Masak","Demi Chef","Chef de Partie","Sous Chef","Chef"].includes(t))
+    return ["Kulinari"];
+  if (t.includes("Mekanik")||t==="Pembantu Bengkel") return ["Automotif"];
+  if (t.includes("Akaun")) return ["Perakaunan"];
+  if (t.startsWith("Software Developer")||t==="Pengatur Cara"||t==="Pereka Grafik")
+    return ["Sains Komputer","Teknologi Maklumat","Sokongan IT"];
+  if (t==="Pembantu Sokongan IT") return ["Sokongan IT","Teknologi Maklumat","Sains Komputer"];
+  if (t.startsWith("Eksekutif Pemasaran")||t==="Pengurus Pemasaran"
+      ||t==="Eksekutif Jualan"||t==="Pengurus Jualan")
+    return ["Pemasaran","Perniagaan","Pentadbiran"];
+  if (t==="Pegawai Bank") return ["Perniagaan","Perakaunan","Pentadbiran","Pemasaran"];
+  if (t==="Penjawat Awam"||t==="Pengurus Pejabat"||t==="Kerani Kanan")
+    return ["Pentadbiran","Perniagaan"];
+  if (t==="Pembantu Jahitan") return ["Jahitan dan Fesyen"];
+  if (t==="Jurukecantikan") return ["Kecantikan"];
+  return null;
+}
+const isUmumJob = (title:string|null|undefined) =>
+  jobBidangRequirement(title)===null;
+const jobMatchesBidang = (title:string|null|undefined, bidang?:string|null) => {
+  const req = jobBidangRequirement(title);
+  return !req || (!!bidang && req.includes(bidang));
+};
+const isFieldJobFor = (title:string|null|undefined, bidang?:string|null) => {
+  const req = jobBidangRequirement(title);
+  return !!req && !!bidang && req.includes(bidang);
+};
+/* Bidang yang tersirat daripada jawatan semasa (save lama / NPC):
+   Jururawat → Kejururawatan, Commis/Chef → Kulinari, dan seumpamanya. */
+function bidangForJob(title:string|null|undefined, qual:string):string|null {
+  const t = cleanJobTitle(title);
+  const req = jobBidangRequirement(t);
+  if (!req) return defaultBidangForQual(qual);
+  if (t.startsWith("Software Developer")||t==="Pereka Grafik")
+    return qual==="Ijazah"||qual==="Pascasiswazah" ? "Sains Komputer"
+      : qual==="Diploma" ? "Teknologi Maklumat" : "Sokongan IT";
+  if (t.includes("Juruteknik")||t.includes("Pendawai Elektrik"))
+    return qual==="Diploma"||qual==="Ijazah"||qual==="Pascasiswazah"
+      ? "Kejuruteraan" : "Elektrikal";
+  if (t.startsWith("Eksekutif Pemasaran")||t==="Pengurus Pemasaran")
+    return qual==="Ijazah"||qual==="Pascasiswazah" ? "Perniagaan" : "Pemasaran";
+  if (t==="Pegawai Bank") return "Perniagaan";
+  if (t==="Penjawat Awam"||t==="Pengurus Pejabat"||t==="Kerani Kanan") return "Pentadbiran";
+  return req[0];
+}
+function bidangGroupOf(title:string|null|undefined):string {
+  const req = jobBidangRequirement(title);
+  if (!req) return "umum";
+  const b = req[0];
+  if (["Kejururawatan","Perubatan","Farmasi","Pergigian"].includes(b)) return "kesihatan";
+  if (["Pemasaran","Perniagaan","Pentadbiran"].includes(b)) return "perniagaan";
+  if (b==="Perakaunan") return "perakaunan";
+  if (["Kejuruteraan","Elektrikal","Automotif"].includes(b)) return "teknikal/kejuruteraan";
+  if (["Sains Komputer","Teknologi Maklumat","Sokongan IT"].includes(b)) return "IT/kreatif";
+  if (b.startsWith("Pendidikan")) return "pendidikan";
+  if (b==="Guaman") return "guaman";
+  if (b==="Senibina") return "senibina";
+  if (b==="Kulinari") return "kulinari";
+  return "umum";
+}
+/* Pagar subjek SPM untuk bidang: kesihatan/kejuruteraan perlu kredit
+   Sains + Matematik dan SPM sekurang-kurangnya Baik; guaman/perakaunan
+   perlu kredit berkaitan. Pulangkan sebab terkunci atau null. */
+function bidangLockReason(bidang:string, spm:SpmResult|null|undefined):string|null {
+  if (!spm || !spm.subjects?.length) return null;
+  const mark = (s:string)=>spm.subjects.find(x=>x.subject===s)?.mark ?? 0;
+  const baik = spm.category==="Baik"||spm.category==="Cemerlang";
+  if (["Perubatan","Farmasi","Pergigian","Kejururawatan","Kejuruteraan"].includes(bidang)){
+    if (mark("Sains")<50) return `perlu kredit Sains (kau ${spmGradeOf(mark("Sains"))})`;
+    if (mark("Matematik")<50) return `perlu kredit Matematik (kau ${spmGradeOf(mark("Matematik"))})`;
+    if (!baik) return `perlu SPM sekurang-kurangnya Baik (kau ${spm.category})`;
+  }
+  if (bidang==="Guaman"){
+    if (mark("Bahasa Melayu")<50) return "perlu kredit Bahasa Melayu";
+    if (mark("Bahasa Inggeris")<50) return "perlu kredit Bahasa Inggeris";
+  }
+  if (bidang==="Perakaunan" && mark("Matematik")<50)
+    return "perlu kredit Matematik";
+  if (bidang==="Senibina" && mark("Matematik")<50)
+    return "perlu kredit Matematik";
+  if ((bidang==="Pendidikan"||bidang==="Pendidikan Awal Kanak-kanak")
+      && mark("Bahasa Melayu")<50) return "perlu kredit Bahasa Melayu";
+  if ((bidang==="Sains Komputer"||bidang==="Teknologi Maklumat")
+      && mark("Matematik")<50) return "perlu kredit Matematik";
+  return null;
+}
+function spmGradeOf(mark:number):string {
+  return mark>=80?"A":mark>=75?"A−":mark>=70?"B+":mark>=65?"B":mark>=55?"C+":mark>=50?"C":mark>=40?"D":"E";
+}
+/* Bidang automatik (NPC / laluan tanpa pilihan): ikut subjek kuat
+   dan minat, tetap direkod dan tetap lulus pagar subjek bila ada. */
+function autoBidangFor(qual:string, spm:SpmResult|null|undefined,
+  interests:string[]=[], rng:Rng=Math.random):string|null {
+  const list = BIDANG_BY_QUAL[qual]||[];
+  if (!list.length) return defaultBidangForQual(qual);
+  const open = list.filter(b=>!bidangLockReason(b,spm));
+  const pool = open.length?open:list.filter(b=>b==="Pentadbiran"||b==="Kulinari");
+  const minat = interests.join(" ").toLowerCase();
+  const byMinat:Record<string,string[]> = {
+    "Kulinari":["memasak"],"Automotif":["kereta"],"Sokongan IT":["teknologi"],
+    "Teknologi Maklumat":["teknologi"],"Sains Komputer":["teknologi","sains"],
+    "Perniagaan":["perniagaan"],"Pemasaran":["perniagaan"],"Senibina":["seni"],
+    "Kejuruteraan":["sains","teknologi"],"Pendidikan":["membaca","bahasa"],
+    "Guaman":["membaca","bahasa"],"Kecantikan":["seni"],"Jahitan dan Fesyen":["seni"],
+  };
+  const favoured = pool.filter(b=>(byMinat[b]||[]).some(k=>minat.includes(k)));
+  if (favoured.length && rng()<0.7) return favoured[Math.floor(rng()*favoured.length)];
+  if (spm?.subjects?.length){
+    const mark=(s:string)=>spm.subjects.find(x=>x.subject===s)?.mark??0;
+    if (mark("Sains")>=65 && pool.includes("Kejururawatan") && rng()<0.5) return "Kejururawatan";
+    if (mark("Matematik")>=65 && pool.includes("Perakaunan") && rng()<0.5) return "Perakaunan";
+  }
+  return pool[Math.floor(rng()*pool.length)] || defaultBidangForQual(qual);
+}
+function canHoldJob(title:string|null|undefined, qual:string, yearsExp=0,
+  bidang?:string|null):boolean {
+  /* bidang diberi (termasuk null=umum): profesion bidang khusus hanya
+     untuk bidang betul — pengalaman tidak membuka Jururawat/Doktor. */
+  if (bidang!==undefined && !jobMatchesBidang(title,bidang)) return false;
+  const tr = jobTierRank(title); if (tr<0 || !title) return false;
+  /* anak tangga yang memang layak ikut pengalaman bidang + kelayakan
+     boleh dipegang walaupun peringkat gelaran melebihi kelayakan */
+  const ladder = jobLadderOf(title);
+  if (ladder && rungEligible(ladder.rung,yearsExp,qual)
+      && allowedRungTitle(title,yearsExp,qual)===(JOB_TITLE_ALIAS[title]||title))
+    return true;
+  if (ladder && !rungEligible(ladder.rung,yearsExp,qual)) return false;
+  const qr = qualRank(sanitizeQual(qual));
+  if (tr<=qr) return true;
+  return yearsExp>=8 && tr===qr+1 && !REGULATED_JOBS.has(title);
+}
+function jobAlignmentLabel(title:string|null|undefined, qual:string, yearsExp=0):string {
+  const tr = jobTierRank(title); if (tr<0) return "";
+  const qr = qualRank(sanitizeQual(qual));
+  if (tr>qr) return "Ikut pengalaman";
+  if (tr<qr) return "Bawah kelayakan";
+  return "";
+}
+function jobQualLine(qual:string, title:string|null|undefined, yearsExp=0,
+  bidang?:string|null):string {
+  if (!title) return `Kelayakan: ${qualDisplay(qual,bidang)}`;
+  const tier = jobTier(title) || sanitizeQual(qual);
+  const label = jobAlignmentLabel(title,qual,yearsExp);
+  const ladder = jobLadderLabel(title);
+  return `Kelayakan: ${qualDisplay(qual,bidang)} · Kerja: ${title} (peringkat ${tier})`
+    + (ladder ? ` · ${ladder}` : "")
+    + (label ? ` · ${label}` : "");
+}
+/* ===== Tangga senioriti jawatan =====
+   Gelaran bukan kelayakan sahaja: setiap bidang ada anak tangga dan
+   ambang pengalaman bidang. Gelaran senior (Chef, Pakar, Kanan,
+   Ketua, Pengurus) tidak diberi pada yearsExp 0 — cth tamat Sijil
+   Kemahiran masakan mula sebagai Pembantu Chef (Commis), bukan Chef.
+   Gaji ikut anak tangga melalui salaryMult dalam jobTierSalaryRange. */
+type JobRung = {title:string; rung?:string; minExp:number; minQual?:string;
+  altQual?:string; altExp?:number; salaryMult:number};
+const JOB_LADDERS:Record<string,JobRung[]> = {
+  "Masakan":[
+    {title:"Pembantu Dapur",minExp:0,salaryMult:1},
+    {title:"Pembantu Chef",rung:"Commis",minExp:0,salaryMult:1.08},
+    {title:"Tukang Masak",minExp:2,salaryMult:1.18},
+    {title:"Demi Chef",minExp:4,altQual:"Diploma",altExp:0,salaryMult:1.05},
+    {title:"Chef de Partie",minExp:6,salaryMult:1.45},
+    {title:"Sous Chef",minExp:8,salaryMult:1.7},
+    {title:"Chef",rung:"Chef / Ketua Chef",minExp:10,altQual:"Diploma",altExp:6,salaryMult:2},
+  ],
+  "Perubatan":[
+    {title:"Doktor Pelatih",minExp:0,salaryMult:1.35},
+    {title:"Pegawai Perubatan",rung:"Pegawai Perubatan / Doktor",minExp:2,salaryMult:1.7},
+    {title:"Doktor Pakar",minExp:5,minQual:"Pascasiswazah",salaryMult:1.6},
+  ],
+  "Guaman":[
+    {title:"Peguam Pelatih",minExp:0,salaryMult:0.95},
+    {title:"Peguam",minExp:2,salaryMult:1.25},
+    {title:"Peguam Kanan",minExp:10,altQual:"Pascasiswazah",altExp:5,salaryMult:1.5},
+  ],
+  "Seni bina":[
+    {title:"Arkitek Siswazah",minExp:0,salaryMult:1},
+    {title:"Arkitek",minExp:3,salaryMult:1.3},
+    {title:"Arkitek Kanan",minExp:10,altQual:"Pascasiswazah",altExp:5,salaryMult:1.4},
+  ],
+  "Kejuruteraan":[
+    {title:"Jurutera Siswazah",minExp:0,salaryMult:1},
+    {title:"Jurutera",minExp:3,salaryMult:1.25},
+    {title:"Jurutera Kanan",minExp:10,altQual:"Pascasiswazah",altExp:5,salaryMult:1.6},
+  ],
+  "Teknologi maklumat":[
+    {title:"Software Developer Muda",minExp:0,salaryMult:1},
+    {title:"Software Developer",minExp:3,salaryMult:1.25},
+    {title:"Software Developer Kanan",minExp:8,salaryMult:1.6},
+  ],
+  "Perakaunan":[
+    {title:"Eksekutif Akaun Muda",minExp:0,salaryMult:1},
+    {title:"Akauntan",minExp:3,salaryMult:1.25},
+    {title:"Akauntan Kanan",minExp:10,salaryMult:1.55},
+  ],
+  "Pendidikan tinggi":[
+    {title:"Pensyarah Muda",minExp:0,salaryMult:0.95},
+    {title:"Pensyarah",minExp:4,salaryMult:1.25},
+  ],
+  "Pemasaran":[
+    {title:"Eksekutif Pemasaran Muda",minExp:0,salaryMult:1},
+    {title:"Eksekutif Pemasaran",minExp:3,salaryMult:1.2},
+    {title:"Pengurus Pemasaran",minExp:8,salaryMult:1.6},
+  ],
+  "Teknikal":[
+    {title:"Pembantu Juruteknik",minExp:0,salaryMult:1.08},
+    {title:"Juruteknik",minExp:2,salaryMult:1.15},
+    {title:"Juruteknik Kanan",minExp:8,salaryMult:1.45},
+  ],
+  "Mekanikal":[
+    {title:"Pembantu Bengkel",minExp:0,salaryMult:1},
+    {title:"Pembantu Mekanik",minExp:0,salaryMult:1},
+    {title:"Mekanik Bengkel",minExp:2,salaryMult:1.2},
+    {title:"Ketua Mekanik",minExp:8,salaryMult:1.5},
+  ],
+  "Elektrikal":[
+    {title:"Pembantu Pendawai Elektrik",minExp:0,salaryMult:0.95},
+    {title:"Pendawai Elektrik",minExp:2,salaryMult:1.2},
+    {title:"Pendawai Elektrik Kanan",minExp:8,salaryMult:1.5},
+  ],
+  "Pejabat":[
+    {title:"Kerani Pentadbiran",minExp:0,salaryMult:1},
+    {title:"Pembantu Tadbir",minExp:0,salaryMult:1},
+    {title:"Kerani Kanan",minExp:5,salaryMult:1.15},
+    {title:"Pengurus Pejabat",minExp:10,salaryMult:1.3},
+  ],
+  "Jualan":[
+    {title:"Pembantu Jualan",minExp:0,salaryMult:1},
+    {title:"Jurujual",minExp:2,salaryMult:1.1},
+    {title:"Eksekutif Jualan",minExp:5,salaryMult:1.2},
+    {title:"Pengurus Jualan",minExp:9,salaryMult:1.4},
+  ],
+  /* Gelaran peringkat masuk kekal — tangga satu anak, bidangnya
+     tetap direkod untuk semakan naratif kemahiran. */
+  "Kesihatan":[{title:"Jururawat",minExp:0,salaryMult:1}],
+  "Farmasi":[{title:"Ahli Farmasi",minExp:0,salaryMult:1.15}],
+  "Pergigian":[{title:"Doktor Pergigian",minExp:0,salaryMult:1.5}],
+  "Pendidikan awal":[{title:"Guru Tadika",minExp:0,salaryMult:0.95}],
+  "Senibina teknikal":[{title:"Pelukis Pelan",minExp:0,salaryMult:1}],
+  "Perakaunan sokongan":[{title:"Pembantu Akaun",minExp:0,salaryMult:1}],
+  "Kreatif":[{title:"Pereka Grafik",minExp:0,salaryMult:1}],
+  "Operasi umum":[{title:"Eksekutif Operasi Muda",minExp:0,salaryMult:1}],
+  "Penyeliaan umum":[{title:"Penyelia",minExp:0,salaryMult:1.05}],
+  "Khidmat pelanggan":[{title:"Pegawai Khidmat Pelanggan",minExp:0,salaryMult:1}],
+  "Jahitan":[{title:"Pembantu Jahitan",minExp:0,salaryMult:1}],
+  "Kecantikan":[{title:"Jurukecantikan",minExp:0,salaryMult:1}],
+  "Sokongan IT":[{title:"Pembantu Sokongan IT",minExp:0,salaryMult:1.05}],
+  "Pendidikan":[{title:"Guru",minExp:0,salaryMult:1},
+    {title:"Jurulatih",minExp:0,salaryMult:1}],
+  "Keselamatan":[{title:"Polis",minExp:0,salaryMult:1},
+    {title:"Tentera",minExp:0,salaryMult:1},
+    {title:"Pengawal Keselamatan",minExp:0,salaryMult:1}],
+  "Perbankan":[{title:"Pegawai Bank",minExp:0,salaryMult:1}],
+  "Pentadbiran awam":[{title:"Penjawat Awam",minExp:0,salaryMult:1}],
+  "Pengangkutan":[{title:"Pemandu",minExp:0,salaryMult:1},
+    {title:"Rider Tetap",minExp:0,salaryMult:1}],
+  /* Petani/Nelayan (kerja sendiri), Peniaga/Usahawan (perniagaan
+     sendiri) dan Freelancer (mod gig) tiada tangga jawatan. */
+  "Runcit":[{title:"Pembantu Kedai",minExp:0,salaryMult:1}],
+  "Pembuatan":[{title:"Pekerja Kilang",minExp:0,salaryMult:1},
+    {title:"Operator Kilang",minExp:0,salaryMult:1},
+    {title:"Pembantu Gudang",minExp:0,salaryMult:1},
+    {title:"Pekerja Pembersihan",minExp:0,salaryMult:1}],
+};
+const JOB_TITLE_ALIAS:Record<string,string> = {"Doktor":"Pegawai Perubatan"};
+function jobLadderOf(title:string|null|undefined)
+  :{field:string;rungs:JobRung[];index:number;rung:JobRung}|null {
+  if (!title) return null;
+  const clean = String(title).replace(/\s*\(dekat rumah\)\s*$/,"").trim();
+  const wanted = JOB_TITLE_ALIAS[clean] || clean;
+  for (const [field,rungs] of Object.entries(JOB_LADDERS)){
+    const index = rungs.findIndex(r=>r.title===wanted);
+    if (index>=0) return {field,rungs,index,rung:rungs[index]};
+  }
+  return null;
+}
+function rungEligible(rung:JobRung, yearsExp:number, qual:string):boolean {
+  const exp = Math.max(0,Number(yearsExp)||0);
+  const qr = qualRank(sanitizeQual(qual));
+  if (exp>=rung.minExp && (!rung.minQual || qr>=qualRank(rung.minQual))) return true;
+  return !!rung.altQual && exp>=(rung.altExp??0) && qr>=qualRank(rung.altQual);
+}
+function jobFieldOf(title:string|null|undefined):string|null {
+  return jobLadderOf(title)?.field || null;
+}
+function jobLadderLabel(title:string|null|undefined):string {
+  const l = jobLadderOf(title);
+  return l ? `${l.field} · ${l.rung.rung||l.rung.title}` : "";
+}
+function jobSalaryMult(title:string|null|undefined):number {
+  return jobLadderOf(title)?.rung.salaryMult || 1;
+}
+/* Gelaran tertinggi yang dibenarkan pengalaman+kelayakan, tidak
+   melebihi anak tangga semasa — untuk turunkan gelaran save lama. */
+function allowedRungTitle(title:string, yearsExp:number, qual:string):string {
+  const l = jobLadderOf(title);
+  if (!l) return title;
+  for (let i=l.index;i>=0;i--)
+    if (rungEligible(l.rungs[i],yearsExp,qual)) return l.rungs[i].title;
+  return l.rungs[0].title;
+}
+/* Anak tangga setara jumlah pengalaman — tukar kerja / NPC yang
+   dimaterialkan dengan pengalaman sedia ada, bukan reset senior. */
+function equivalentRungTitle(title:string, yearsExp:number, qual:string):string {
+  const l = jobLadderOf(title);
+  if (!l) return title;
+  let best = l.rungs[0].title;
+  for (const rung of l.rungs)
+    if (rungEligible(rung,yearsExp,qual)) best = rung.title;
+  return best;
+}
+function nextRungTitle(title:string, yearsExp:number, qual:string):string|null {
+  const l = jobLadderOf(title);
+  if (!l || l.index+1>=l.rungs.length) return null;
+  const next = l.rungs[l.index+1];
+  return rungEligible(next,yearsExp,qual) ? next.title : null;
+}
+/* ===== Naratif tidak bercanggah dengan bidang kerja =====
+   Ayat "kali pertama" kemahiran disemak terhadap bidang semasa:
+   pekerja masakan tidak "baru pertama kali masak nasi", mekanik
+   tidak "pertama kali baiki kenderaan", jururawat tidak "pertama
+   kali jaga pesakit". Varian masuk akal diberi untuk masakan;
+   yang lain peristiwa itu tidak dipilih. */
+const FIRST_TIME_SKILL_FIELDS:{re:RegExp;fields:string[]}[] = [
+  {re:/masak|memasak|nasi|telur goreng|resipi|lauk/i,fields:["Masakan"]},
+  {re:/baiki (kenderaan|motor|kereta)|tukar tayar|servis (motor|kereta)/i,
+    fields:["Mekanikal","Pengangkutan"]},
+  {re:/guna komputer|aplikasi baharu|komputer|perisian|kod(ing)?\b/i,
+    fields:["Teknologi maklumat","Pejabat","Perbankan","Perakaunan"]},
+  {re:/jaga pesakit|rawat pesakit|pesakit pertama/i,
+    fields:["Perubatan","Kesihatan"]},
+  {re:/ajar murid|mengajar (kelas|murid)|kelas pertama/i,
+    fields:["Pendidikan","Pendidikan tinggi"]},
+  {re:/baiki (paip|elektrik|wayar)|pendawaian/i,fields:["Elektrikal","Teknikal"]},
+];
+function firstTimeSkillContradiction(jobTitle:string|null|undefined, text:string):boolean {
+  const field = jobFieldOf(jobTitle);
+  if (!field || !text) return false;
+  if (!/kali pertama|pertama kali|masakan pertama|pertama yang menjadi|baru belajar/i.test(text))
+    return false;
+  return FIRST_TIME_SKILL_FIELDS.some(s=>s.fields.includes(field) && s.re.test(text));
+}
+const COOKING_FIRST_TIME_VARIANT =
+  "Masak ringkas untuk diri sendiri di tempat tinggal baharu terasa lain berbanding dapur tempat kerja — nasi dan telur goreng, makan sorang-sorang dalam senyap yang selesa.";
+function firstTimeVariantText(jobTitle:string|null|undefined, text:string):string|null {
+  if (!firstTimeSkillContradiction(jobTitle,text)) return text;
+  if (jobFieldOf(jobTitle)==="Masakan"
+      && /masak nasi dan telur goreng sendiri buat kali pertama/i.test(text))
+    return COOKING_FIRST_TIME_VARIANT;
+  return null; /* langkau peristiwa yang bercanggah */
+}
+/* Pilihan kerja NPC berwajaran jarak peringkat: sama ±70%, satu
+   bawah ±20%, lebih bawah ±10% (dinormal semula ikut pool wujud);
+   jambatan pengalaman ≥8 tahun: ±15% satu peringkat atas tidak terkawal. */
+function pickJobForQual(qual:string, rng:Rng, yearsExp=0, bidang?:string|null){
+  const qr = qualRank(sanitizeQual(qual));
+  const pool = JOBS20.filter(j=>canHoldJob(j.title,qual,yearsExp,bidang));
+  const buckets:[number,typeof pool][] = [
+    [0.15,pool.filter(j=>qualRank(j.qual)===qr+1)],
+    [0.70,pool.filter(j=>qualRank(j.qual)===qr)],
+    [0.20,pool.filter(j=>qualRank(j.qual)===qr-1)],
+    [0.10,pool.filter(j=>qualRank(j.qual)<qr-1)],
+  ].filter(([,b])=>b.length) as [number,typeof pool][];
+  let roll = rng()*buckets.reduce((s,[w])=>s+w,0);
+  for (const [w,b] of buckets){ roll-=w; if (roll<=0) return rPick(rng,b); }
+  return rPick(rng,buckets[buckets.length-1][1]);
+}
+/* Gaji mula dari julat peringkat KERJA, premium kelayakan ≤+10%. */
+function jobTierSalaryRange(title:string, state:string, qual?:string,
+  spmCat?:string):[number,number] {
+  const tier = jobTier(title) || sanitizeQual(qual||"Tiada SPM");
+  let [lo,hi] = salaryRangeMonthly(tier, spmCat);
+  const mult = HIGH_COST.includes(state)?1.15:MID_COST.includes(state)?1:0.92;
+  const premium = 1+Math.min(0.10,Math.max(0,qualRank(sanitizeQual(qual||tier))-qualRank(tier))*0.05);
+  /* gaji ikut anak tangga senioriti, bukan kelayakan sahaja */
+  const rungMult = jobSalaryMult(title);
+  lo = Math.round(lo*mult*premium*rungMult/10)*10;
+  hi = Math.round(hi*mult*premium*rungMult/10)*10;
+  if (jobFormal(title)) { lo=Math.max(ECON.gajiMinimum,lo); hi=Math.max(lo,hi); }
+  return [lo,hi];
+}
+const npcStudying = (c:Character) =>
+  !!(c.studyPath && c.studyUntilAge && c.age<c.studyUntilAge);
+function maxQualRankForAge(age:number):number {
+  if (age<18) return -1;
+  if (age<20) return 2;
+  if (age<22) return 3;
+  if (age<25) return 4;
+  return 5;
+}
+/* Pendidikan NPC tidak melebihi had umur: yang terlebih jadi
+   laluan belajar (kelayakan semasa = yang sudah tamat). */
+function applyEducationAgeCap(c:Character){
+  const school = ["Belum bersekolah","Tadika","Sekolah Rendah","Sekolah Menengah"];
+  if (c.age<18){ c.education=educationForAge(c.age,c.pintar);
+    c.studyPath=null; c.studyUntilAge=null; return; }
+  if (school.includes(c.education) || !VALID_QUALS.includes(c.education))
+    c.education = c.spmCredits>0 ? "SPM" : "Tiada SPM";
+  const maxR = maxQualRankForAge(c.age);
+  if (qualRank(c.education)<=maxR) return;
+  const target = c.education;
+  if (maxR<=2){ c.education = c.spmCredits>0||qualRank(target)>=1 ? "SPM" : "Tiada SPM";
+    c.studyPath = qualRank(target)>=4 ? "Ijazah" : "Diploma";
+    c.studyUntilAge = c.studyPath==="Ijazah" ? 22 : 21; }
+  else if (maxR===3){ c.education="STPM"; c.studyPath="Ijazah"; c.studyUntilAge=22; }
+  else { c.education="Ijazah"; c.studyPath="Pascasiswazah"; c.studyUntilAge=25; }
+}
+/* Pembaikan NPC: jawatan melebihi kelayakan (atau tidak dikenali)
+   diturunkan ke pool kelayakan semasa; yearsExp kekal, gaji di-clamp. */
+function repairNpcJobAlignment(c:Character, rng:Rng):boolean {
+  applyEducationAgeCap(c);
+  /* Bidang NPC konsisten dengan jawatannya: Jururawat ialah Diploma
+     Kejururawatan, Mekanik ialah Sijil Automotif — bidang dibetulkan
+     ikut jawatan, jawatan tidak dibuang. Tiada jawatan khusus:
+     bidang sedia ada kekal, atau ditetapkan ikut kelayakan/minat. */
+  if (c.job && jobBidangRequirement(c.job)
+      && !jobMatchesBidang(c.job,c.bidangPengajian))
+    c.bidangPengajian = bidangForJob(c.job,c.education);
+  else if (!isValidBidang(c.bidangPengajian))
+    c.bidangPengajian = c.job ? bidangForJob(c.job,c.education)
+      : qualRank(c.education)>=2
+        ? autoBidangFor(c.education,null,c.interests||[],rng)
+        : null;
+  if (c.age<18){ if (c.job){ c.job=null; c.salary=0; return true; } return false; }
+  if (!c.job) return false;
+  if (npcStudying(c)){ /* semasa belajar: gig/sambilan sahaja */
+    c.job=null; c.salary=0; c.formal=false; return true;
+  }
+  if (!canHoldJob(c.job,c.education,c.yearsExp||0)){
+    /* gelaran melebihi anak tangga pengalaman diturunkan dalam bidang
+       sama dahulu; hanya jawatan yang memang tidak layak kelayakan
+       diganti dari pool kelayakan semasa */
+    const allowed = allowedRungTitle(c.job,c.yearsExp||0,c.education);
+    if (allowed!==c.job && canHoldJob(allowed,c.education,c.yearsExp||0)){
+      c.job=allowed; c.formal=jobFormal(allowed);
+      const [lo,hi]=jobTierSalaryRange(allowed,c.state,c.education);
+      c.salary=Math.max(lo,Math.min(hi,Math.max(0,c.salary||lo)));
+      return true;
+    }
+    const def = pickJobForQual(c.education,rng,c.yearsExp||0);
+    c.job=equivalentRungTitle(def.title,c.yearsExp||0,c.education);
+    c.formal=jobFormal(c.job);
+    c.salary=Math.max(Math.round(def.monthly*0.85),
+      Math.min(npcSalaryCap(c.job), c.salary||def.monthly));
+    return true;
+  }
+  /* NPC yang dimaterialkan dengan pengalaman sedia ada duduk pada
+     anak tangga setara pengalamannya — bukan gelaran masuk selamanya,
+     dan bukan senior tanpa pengalaman */
+  const equivalent = equivalentRungTitle(c.job,c.yearsExp||0,c.education);
+  let changed = false;
+  if (equivalent!==c.job){
+    const [lo]=jobTierSalaryRange(equivalent,c.state,c.education);
+    c.job=equivalent; changed=true;
+    c.salary=Math.max(c.salary||0,lo);
+  }
+  c.formal=jobFormal(c.job);
+  c.salary=Math.min(npcSalaryCap(c.job),Math.max(0,c.salary||0));
+  return changed;
+}
+/* Pembaikan pemain (save lama): kelayakan tidak dinaikkan senyap,
+   cash/KWSP/sejarah tidak disentuh. */
+function repairPlayerJobAlignment(g:Game):boolean {
+  g.qualification = sanitizeQual(g.qualification);
+  if (!g.job) return false;
+  /* Save lama: gelaran melebihi anak tangga yang dibenarkan
+     pengalaman (cth Chef umur 21 pengalaman sedikit) diturunkan ke
+     anak tangga betul dalam bidang sama, gaji di-clamp ke julat
+     anak tangga itu — kelayakan/cash/KWSP/sejarah tidak disentuh. */
+  const allowed = allowedRungTitle(g.job.title,g.job.yearsExp||0,g.qualification);
+  const cleanTitle = String(g.job.title).replace(/\s*\(dekat rumah\)\s*$/,"").trim();
+  if (allowed!==cleanTitle || cleanTitle!==g.job.title){
+    const [lo,hi] = jobTierSalaryRange(allowed,g.state,g.qualification,g.spm?.category);
+    const monthly = Math.max(lo,Math.min(hi,Math.round((g.job.salary||lo*12)/12)));
+    if (g.status===g.job.title) g.status = allowed;
+    if (g.lastJob===g.job.title) g.lastJob = allowed;
+    g.job = {...g.job, title:allowed, salary:monthly*12, formal:jobFormal(allowed)};
+    return true;
+  }
+  if (canHoldJob(g.job.title,g.qualification,g.job.yearsExp||0)){
+    g.job.formal = jobFormal(g.job.title); return false;
+  }
+  const old = g.job;
+  const nj = assignJob(g.qualification,g.state,g.spm?.category);
+  const [lo,hi] = jobTierSalaryRange(nj.title,g.state,g.qualification,g.spm?.category);
+  nj.salary = Math.max(lo,Math.min(hi,Math.round((old.salary||lo*12)/12)))*12;
+  nj.yearsExp = old.yearsExp||0;
+  g.job = nj;
+  if (g.status===old.title) g.status = nj.title;
+  return true;
 }
 
 type MemRec = {age:number; type:string; text:string; weight:number};
@@ -930,7 +1613,7 @@ type Character = {
   personality:string[]; interests:string[];
   bahagia:number; kesihatan:number; pintar:number; rupa:number; disiplin:number;
   ambisi:number; sosial:number; pemurah:number; berani:number;
-  education:string; spmCredits:number; bmCredit:boolean;
+  education:string; bidangPengajian?:string|null; spmCredits:number; bmCredit:boolean;
   job:string|null; salary:number; formal:boolean; yearsExp:number; prestasi:number;
   cash:number; debt:number; ptptn:number; kwsp:number; assets:string[]; business:boolean;
   marital:string; spouseId:string|null; children:number;
@@ -942,8 +1625,15 @@ type Character = {
   religion:Religion; religiosity:number; familyOpenness:number; practices:string[];
   religionProcess?:{partnerId?:string; partnerReligion:Religion; yearsLeft:number;
     willConvert:boolean; convertingSelf:boolean}|null;
-  /* salary NPC ialah gaji BULANAN (RM/bulan), bukan tahunan */
+  /* salary NPC ialah gaji BULANAN (RM/bulan), bukan tahunan;
+     untuk mod freelance/bisnes/kerja sendiri ia anggaran pendapatan
+     tak tetap sebulan, bukan gaji dan tiada KWSP majikan */
   lastIncome?:number; lastExpenses?:Record<string,number>;
+  /* Mod kerja NPC bila tiada jawatan makan gaji (job=null):
+     "freelance" | "bisnes" | "sendiri" + label kerja sendiri */
+  workMode?:string|null; workLabel?:string|null;
+  /* Laluan belajar NPC: kelayakan hanya naik bila sampai studyUntilAge */
+  studyPath?:string|null; studyUntilAge?:number|null;
   /* Draft 2.3 Tambah NPC */
   left?:boolean; metAge?:number; addedVia?:string;
   /* Sebelah keluarga datuk/nenek ditetapkan sekali dan kekal:
@@ -975,6 +1665,14 @@ function educationForAge(age:number, pintar:number):string {
   if (age<7) return "Tadika";
   if (age<13) return "Sekolah Rendah";
   if (age<=17) return "Sekolah Menengah";
+  /* kelayakan yang SUDAH tamat ikut umur: Diploma ≥20, Ijazah ≥22,
+     Pascasiswazah ≥25 — umur 18–19 maksimum SPM/sedang belajar */
+  if (age<20) return pintar>=35 ? "SPM" : "Tiada SPM";
+  if (age<22) return pintar>=62 ? "Diploma" : pintar>=48 ? "SPM"
+    : pintar>=35 ? "Sijil Kemahiran" : "Tiada SPM";
+  if (age<25) return pintar>=78 ? "Ijazah" : pintar>=62 ? "Diploma"
+    : pintar>=48 ? "SPM" : pintar>=35 ? "Sijil Kemahiran" : "Tiada SPM";
+  if (pintar>=90) return "Pascasiswazah";
   if (pintar>=78) return "Ijazah";
   if (pintar>=62) return "Diploma";
   if (pintar>=48) return "SPM";
@@ -985,10 +1683,21 @@ function makeCharacter(rng:Rng, over:Partial<Character>={}):Character {
   const gender = over.gender || (rng()<0.5?"Lelaki":"Perempuan");
   const age = over.age ?? rInt(rng,0,80);
   const pintar = over.pintar ?? clamp(rNormal(rng,55,16));
-  const education = over.education || educationForAge(age,pintar);
+  let education = over.education || educationForAge(age,pintar);
   const state = over.state || rPick(rng,STATES);
-  const working = age>=18 && age<ECON.umurPencen && rng()<0.68;
-  const jobDef = working ? rPick(rng, jobsForQual(education)) : null;
+  /* NPC muda yang layak sambung belajar: kelayakan semasa kekal yang
+     sudah tamat, laluan belajar ada tahun tamat — tiada kerja sepenuh
+     masa peringkat laluan itu semasa belajar. */
+  let studyPath:string|null = over.studyPath ?? null;
+  let studyUntilAge:number|null = over.studyUntilAge ?? null;
+  if (!over.education && !studyPath && age>=18 && age<22){
+    if (pintar>=78){ studyPath="Ijazah"; studyUntilAge=22;
+      if (age>=20) education="STPM"; }
+    else if (pintar>=62 && age<21){ studyPath="Diploma"; studyUntilAge=21; }
+  }
+  const studyingNow = !!(studyPath && studyUntilAge && age<studyUntilAge);
+  const working = age>=18 && age<ECON.umurPencen && !studyingNow && rng()<0.68;
+  const jobDef = working ? pickJobForQual(education,rng,Math.max(0,age-30)) : null;
   /* gaji NPC disimpan bulanan: cth arkitek berpengalaman ~RM5,000–8,000/bulan */
   const salary = jobDef ? Math.min(npcSalaryCap(jobDef.title),
     Math.max(jobDef.formal?ECON.gajiMinimum:1200, Math.round(jobDef.monthly*(0.85+rng()*0.7)/10)*10)) : 0;
@@ -1033,7 +1742,9 @@ function makeCharacter(rng:Rng, over:Partial<Character>={}):Character {
     education, spmCredits: age>17?Math.max(0,Math.min(8,Math.round((pintar-25)/9+rNormal(rng,0,1)))):0,
     bmCredit: pintar>=42,
     job:jobDef?jobDef.title:null, salary, formal:jobDef?jobDef.formal:false,
-    yearsExp:jobDef?rInt(rng,0,Math.max(0,age-22)):0, prestasi:clamp(rNormal(rng,60,15)),
+    yearsExp:jobDef?(jobTierRank(jobDef.title)>qualRank(education)
+      ? rInt(rng,8,Math.max(8,age-22)) : rInt(rng,0,Math.max(0,age-22))):0,
+    prestasi:clamp(rNormal(rng,60,15)),
     cash:Math.min(npcCashCap(age),Math.max(0,startCash)),
     debt:age>=18&&rng()<0.22?rInt(rng,300,6000):0,
     ptptn:(education==="Diploma"||education==="Ijazah")&&rng()<0.6?rInt(rng,4000,30000):0,
@@ -1048,7 +1759,14 @@ function makeCharacter(rng:Rng, over:Partial<Character>={}):Character {
     goal:rPick(rng,["Naik pangkat","Beli rumah","Simpan untuk anak","Mulakan bisnes","Jaga ibu bapa","Sambung belajar","Hidup tenang","Langsai hutang"]),
     retired:age>=ECON.umurPencen,
   };
-  return {...c, ...over, id:over.id||c.id};
+  const merged:Character = {...c, ...over, id:over.id||c.id,
+    bidangPengajian: over.bidangPengajian
+      ?? (c.job ? bidangForJob(c.job,education)
+        : qualRank(education)>=2 ? autoBidangFor(education,null,c.interests,rng) : null)};
+  if (!over.studyPath && studyPath){ merged.studyPath=studyPath;
+    merged.studyUntilAge=studyUntilAge; }
+  repairNpcJobAlignment(merged,rng);
+  return merged;
 }
 function pushMemory(c:Character, type:string, text:string, weight=1){
   c.memory.push({age:c.age,type,text,weight});
@@ -1071,6 +1789,7 @@ function playerCharacter(g:Game):Character {
     job:g.job?.title||null, salary:g.job?Math.round(g.job.salary/12):0, formal:!!g.job?.formal,
     cash:Math.max(0,g.cash), debt:(g.debtFamily||0)+(g.debtCard||0), ptptn:g.ptptn, kwsp:g.kwsp,
     marital:g.spouseId?"Berkahwin":"Bujang", spouseId:g.spouseId, children:g.childrenCount||0,
+    yearsExp:g.job?.yearsExp||0,
     tier:"A", relationToPlayer:"Pemain", retired:g.retired,
     religion:g.religion||"lain-lain", religiosity:g.religiosity??50,
     familyOpenness:g.familyOpenness??50, practices:g.practices||[],
@@ -1318,29 +2037,63 @@ function tickNpc(c:Character, rng:Rng, counters:NpcCounters, detailed:boolean):s
     pushHistory(c,`Meninggal dunia — ${c.deathCause}`);
     return `${c.name} meninggal dunia pada umur ${c.age}`;
   }
-  /* pendidikan */
+  /* pendidikan: kelayakan hanya naik bila laluan belajar tamat */
   if (c.age<18) c.education=educationForAge(c.age,c.pintar);
-  else if (c.age===18){
+  else if (c.age===18 && !c.studyPath){
     c.spmCredits=Math.max(0,Math.min(8,Math.round((c.pintar*0.6+c.disiplin*0.4-28)/8+rNormal(rng,0,1))));
     c.bmCredit=c.pintar+c.disiplin>95;
-    c.education = c.spmCredits>=6&&c.bmCredit&&rng()<0.5?"Diploma"
-      : c.spmCredits>=4&&c.bmCredit?"Diploma"
-      : c.spmCredits>=1?"Sijil Kemahiran":c.spmCredits===0?"Tiada SPM":"SPM";
-    if (c.spmCredits>=3&&c.spmCredits<4) c.education="SPM"; /* 3 kredit tidak buka Diploma */
+    c.education = c.spmCredits>=1 ? "SPM" : "Tiada SPM";
+    /* gate sama seperti pemain: Diploma perlu ≥4 kredit + BM
+       (3 kredit tidak buka Diploma); laluan ada tahun tamat */
+    if (c.spmCredits>=6&&c.bmCredit&&c.pintar>=72){
+      c.studyPath="Ijazah"; c.studyUntilAge=22;
+    } else if (c.spmCredits>=4&&c.bmCredit){
+      c.studyPath="Diploma"; c.studyUntilAge=21;
+    } else if (c.spmCredits>=2){
+      c.studyPath="Sijil Kemahiran"; c.studyUntilAge=19;
+    } else if (c.spmCredits>=1 || c.disiplin>=55){
+      c.studyPath="Sijil Kemahiran Asas"; c.studyUntilAge=19;
+    }
     notable=`${c.name} tamat SPM dengan ${c.spmCredits} kredit`;
   }
+  if (c.studyPath && c.studyUntilAge && c.age>=c.studyUntilAge){
+    c.education=c.studyPath; c.studyPath=null; c.studyUntilAge=null;
+    if (!isValidBidang(c.bidangPengajian)
+        || !(BIDANG_BY_QUAL[c.education]||[]).includes(c.bidangPengajian as string))
+      c.bidangPengajian = c.education==="Pascasiswazah" ? c.bidangPengajian
+        : autoBidangFor(c.education,null,c.interests||[],rng);
+    notable=notable||`${c.name} tamat ${c.education}`;
+    pushMemory(c,"Pendidikan",`Tamat ${c.education}`,2);
+    /* peluang sambung peringkat seterusnya ikut pintar */
+    if (c.education==="Diploma"&&c.pintar>=70&&rng()<0.30){
+      c.studyPath="Ijazah"; c.studyUntilAge=c.age+3;
+    } else if (c.education==="Sijil Kemahiran"&&c.pintar>=62&&rng()<0.25){
+      c.studyPath="Diploma"; c.studyUntilAge=c.age+2;
+    } else if ((c.education==="STPM"||c.education==="Matrikulasi")&&rng()<0.5){
+      c.studyPath="Ijazah"; c.studyUntilAge=c.age+3;
+    }
+  } else if (c.studyPath==="Ijazah" && c.age>=20 && qualRank(c.education)<2){
+    c.education="STPM"; /* peringkat perantaraan sudah tamat */
+  }
+  repairNpcJobAlignment(c,rng);
   /* kerjaya */
   if (c.age>=ECON.umurPencen && !c.retired){
     c.retired=true; if(c.job) notable=`${c.name} bersara daripada kerja ${c.job}`; c.job=null; c.salary=0;
   } else if (c.age>=18 && !c.retired){
-    if (!c.job){
+    if (!c.job && !npcStudying(c)){
       const chance=0.35+c.disiplin/300+c.pintar/400;
       if (rng()<chance){
-        const def=rPick(rng,jobsForQual(c.education));
-        c.job=def.title; c.formal=def.formal;
-        c.salary=Math.min(npcSalaryCap(def.title),
-          Math.max(def.formal?ECON.gajiMinimum:1200,Math.round(def.monthly*(0.85+rng()*0.4)/10)*10));
-        c.yearsExp=0; notable=`${c.name} dapat kerja sebagai ${c.job}`;
+        const def=pickJobForQual(c.education,rng,c.yearsExp||0,c.bidangPengajian);
+        /* tukar kerja: anak tangga setara jumlah pengalaman semasa,
+           pengalaman tidak direset dan gelaran senior tidak diberi
+           tanpa ambang pengalaman bidang */
+        c.job=equivalentRungTitle(def.title,c.yearsExp||0,c.education);
+        c.formal=jobFormal(c.job);
+        const [rungLo]=jobTierSalaryRange(c.job,c.state,c.education);
+        c.salary=Math.min(npcSalaryCap(c.job),
+          Math.max(def.formal?ECON.gajiMinimum:1200,rungLo,
+            Math.round(def.monthly*(0.85+rng()*0.4)/10)*10));
+        notable=`${c.name} dapat kerja sebagai ${c.job}`;
         pushMemory(c,"Kerjaya",`Mula kerja ${c.job}`,2);
       }
     } else {
@@ -1348,8 +2101,21 @@ function tickNpc(c:Character, rng:Rng, counters:NpcCounters, detailed:boolean):s
       const roll=rng();
       if (roll<0.02){ notable=`${c.name} berhenti kerja ${c.job}`; c.job=null; c.salary=0; }
       else if (roll<0.035){ notable=`${c.name} dibuang kerja ${c.job}`; c.job=null; c.salary=0; c.bahagia=clamp(c.bahagia-6); }
-      else if (roll<0.10&&c.yearsExp>=3){ c.salary=Math.min(npcSalaryCap(c.job),Math.round(c.salary*1.12)); notable=`${c.name} naik pangkat/gaji sebagai ${c.job}`; }
-      else c.salary=Math.min(npcSalaryCap(c.job),Math.round(c.salary*1.03));
+      else {
+        /* naik pangkat bukan gaji sahaja: ambang pengalaman cukup →
+           gelaran naik satu anak tangga dalam bidang sama */
+        const promoted = nextRungTitle(c.job,c.yearsExp,c.education);
+        if (promoted){
+          const oldTitle=c.job; c.job=promoted;
+          const [rungLo]=jobTierSalaryRange(promoted,c.state,c.education);
+          c.salary=Math.min(npcSalaryCap(c.job),
+            Math.max(rungLo,Math.round(c.salary*1.10)));
+          notable=`${c.name} naik pangkat daripada ${oldTitle} kepada ${promoted}`;
+          pushMemory(c,"Kerjaya",`Naik pangkat kepada ${promoted}`,2);
+        }
+        else if (roll<0.10&&c.yearsExp>=3){ c.salary=Math.min(npcSalaryCap(c.job),Math.round(c.salary*1.12)); notable=`${c.name} naik pangkat/gaji sebagai ${c.job}`; }
+        else c.salary=Math.min(npcSalaryCap(c.job),Math.round(c.salary*1.03));
+      }
     }
   }
   /* kewangan — ekonomi sama dengan pemain; NPC juga benar-benar berbelanja */
@@ -1372,7 +2138,8 @@ function tickNpc(c:Character, rng:Rng, counters:NpcCounters, detailed:boolean):s
   }
   if (c.age>=18){
     const annualSalary=c.job?c.salary*12:0;           // salary NPC = bulanan
-    const student=!c.job&&!c.retired&&c.age<24&&(c.education==="Diploma"||c.education==="Ijazah"||c.education==="STPM"||c.education==="Matrikulasi");
+    const student=!c.job&&!c.retired&&(npcStudying(c)
+      ||(c.age<24&&(c.education==="Diploma"||c.education==="Ijazah"||c.education==="STPM"||c.education==="Matrikulasi")));
     let income = c.job?annualSalary : c.retired?Math.min(c.kwsp,12000)+ECON.sokonganKeluargaPencen
       : student?rInt(rng,7200,12000)                  // elaun keluarga/biasiswa/PTPTN/sambilan
       : Math.round(ECON.gigMedian*12*(0.5+rng()));               // gig median ~RM800/bln
@@ -1676,20 +2443,38 @@ function adjustNpcRole(npc:Character, relation:string, rng:Rng){
     if (education) npc.education=education; };
   switch(relation){
     case "Cikgu": setJob("Guru",rInt(rng,3000,5200),"Ijazah"); break;
-    case "Pensyarah": setJob("Pensyarah",rInt(rng,4800,7500),"Pascasiswazah"); break;
+    case "Pensyarah": npc.yearsExp=Math.max(npc.yearsExp||0,rInt(rng,0,10));
+      setJob(equivalentRungTitle("Pensyarah Muda",npc.yearsExp,"Pascasiswazah"),
+        rInt(rng,4800,7500),"Pascasiswazah"); break;
     case "Jurulatih": setJob("Jurulatih",rInt(rng,2300,3800),"Diploma"); break;
     case "Bos": { const def=rPick(rng,JOBS20.filter(j=>j.qual==="Ijazah"));
-      setJob(def.title,Math.min(npcSalaryCap(def.title),rInt(rng,4500,8000)),"Ijazah"); break; }
+      npc.yearsExp=Math.max(npc.yearsExp||0,rInt(rng,8,20));
+      const bossTitle=equivalentRungTitle(def.title,npc.yearsExp,"Ijazah");
+      setJob(bossTitle,Math.min(npcSalaryCap(bossTitle),rInt(rng,4500,8000)),"Ijazah"); break; }
     case "Rakan sekerja": case "Pelanggan tetap":
-      if (!npc.job){ const def=rPick(rng,jobsForQual(npc.education));
-        setJob(def.title,Math.round(def.monthly*(0.9+rng()*0.5)/10)*10); npc.formal=def.formal; }
+      if (!npc.job && !npcStudying(npc)){ const def=pickJobForQual(npc.education,rng,npc.yearsExp||0);
+        setJob(equivalentRungTitle(def.title,npc.yearsExp||0,npc.education),
+          Math.round(def.monthly*(0.9+rng()*0.5)/10)*10); npc.formal=jobFormal(npc.job||def.title); }
       break;
     case "Kenalan gig":
-      if (rng()<0.7){ npc.job=rPick(rng,["Rider Penghantar","Peniaga","Freelancer"]);
+      if (rng()<0.7){
+        /* Freelancer peringkat Diploma — hanya jika pendidikan cukup */
+        npc.job = qualRank(npc.education)>=3 ? rPick(rng,["Rider Penghantar","Peniaga","Freelancer"])
+          : qualRank(npc.education)>=1 ? rPick(rng,["Rider Penghantar","Peniaga"])
+          : "Rider Penghantar";
         npc.salary=rInt(rng,1500,2600); npc.formal=false; }
       break;
     case "Kawan kuliah": npc.job=null; npc.salary=0;
-      npc.education=npc.age>=21?"Ijazah":rPick(rng,["Diploma","STPM","Matrikulasi"]); break;
+      /* kelayakan semasa = yang sudah tamat + status pelajar */
+      if (qualRank(npc.education)>=4 && npc.age>=22){
+        npc.studyPath="Pascasiswazah"; npc.studyUntilAge=Math.max(25,npc.age+2);
+      } else {
+        if (qualRank(npc.education)<1) npc.education="SPM";
+        if (qualRank(npc.education)>=3) npc.education="STPM";
+        npc.studyPath = npc.age>=20 ? "Ijazah" : "Diploma";
+        npc.studyUntilAge = Math.max(npc.age+1, npc.studyPath==="Ijazah"?22:21);
+      }
+      break;
     case "Datuk/Nenek": case "Cucu": npc.job=null; npc.salary=0; break;
   }
   if (npc.job) npc.salary=Math.min(npcSalaryCap(npc.job),Math.max(0,npc.salary));
@@ -1826,6 +2611,7 @@ function ensureNpcPopulation(g:Game, rng:Rng, fillLimit=Infinity):Character[] {
     n.religiosity=clamp(Number(n.religiosity)||50);
     n.familyOpenness=clamp(Number(n.familyOpenness)||50);
     if (!Array.isArray(n.practices)) n.practices=practicesFor(n.religion,n.religiosity);
+    repairNpcJobAlignment(n,rng);
   }
   /* Sudah berkahwin campur Islam/bukan Islam (save lama): perkahwinan
      tidak dibatalkan — pihak bukan Islam dianggap telah masuk Islam
@@ -2325,8 +3111,9 @@ function npcNotableStory(g:Game, c:Character, note:string):string|null {
   }
   if (/naik pangkat/.test(note)){
     if (!core || (g.age<13 && !via)) return null;
-    return via ? `${S} baru naik pangkat tahun ni.`
-      : `${subj} naik pangkat tahun ni. Kau ucap tahniah dan tumpang bangga.`;
+    const newTitle = /kepada (.+)$/.exec(note)?.[1];
+    return via ? `${S} baru naik pangkat${newTitle?` jadi ${newTitle}`:""} tahun ni.`
+      : `${subj} naik pangkat${newTitle?` jadi ${newTitle}`:""} tahun ni. Kau ucap tahniah dan tumpang bangga.`;
   }
   if (/mulakan perniagaan/.test(note)){
     if (!core || (g.age<13 && !via)) return null;
@@ -4235,6 +5022,26 @@ function assetRows(g:Game):[string,string][] {
   return rows;
 }
 
+/* Perniagaan sendiri ialah pendapatan utama hanya bila dewasa,
+   tidak bersara, tidak belajar dan tiada kerja tetap. Semua paparan
+   dan logik derive daripada flags ini — bukan status tersimpan atau
+   financeMode lama (save lama mungkin masih "gig"/"cari"/"rehat").
+   Ada kerja tetap + bisnes: kerja tetap utama, bisnes sampingan.
+   Belajar + bisnes: status pelajar utama. */
+function isBusinessPrimary(g:Game):boolean {
+  return g.age>=18 && !g.retired && !g.studying && !g.job && !!g.flags?.ada_bisnes;
+}
+/* Peniaga mencari kerja tetap: bisnes kekal pendapatan utama, cuma
+   peluang tawaran kerja tahunan dihidupkan semula. Flag eksplisit ini
+   membezakannya daripada simpanan lama financeMode="cari" yang belum
+   pernah tekan butang baharu — yang itu kekal peniaga fokus. */
+function isBusinessSeeking(g:Game):boolean {
+  return isBusinessPrimary(g) && g.flags?.bisnes_cari_kerja===true;
+}
+function isBusinessFocused(g:Game):boolean {
+  return isBusinessPrimary(g) && !isBusinessSeeking(g);
+}
+
 /* ============================== ACTIVITIES (max 4, 2 slots) ============================== */
 
 type Activity = { id:string; label:string; icon:any; desc:string };
@@ -4277,6 +5084,15 @@ function activitiesFor(g:Game):Activity[] {
   else if (g.studying) list = [belajar, senam, keluarga, kawan];
   else if (g.job) list = [
     {id:"kerja-keras",label:"Kerja Keras",icon:Briefcase,desc:"Bonus tunai, reputasi +, penat"},
+    senam, keluarga, kawan,
+  ];
+  else if (isBusinessSeeking(g)) list = [
+    {id:"cari-kerja",label:"Cari Kerja Tetap",icon:Search,desc:"Peluang tawaran ikut kelayakan, bisnes kekal"},
+    {id:"fokus-bisnes",label:"Fokus Perniagaan",icon:Briefcase,desc:"Urus kedai & pelanggan, reputasi +"},
+    keluarga, kawan,
+  ];
+  else if (isBusinessPrimary(g)) list = [
+    {id:"fokus-bisnes",label:"Fokus Perniagaan",icon:Briefcase,desc:"Urus kedai & pelanggan, reputasi +"},
     senam, keluarga, kawan,
   ];
   else list = [
@@ -4344,6 +5160,14 @@ function doActivityCore(prev:Game, act:Activity):Game {
       applyEffects(g,{cash:bonus,stats:{reputasi:4,disiplin:2,kesihatan:-3,kebahagiaan:-2}});
       log=`Kerja keras tahun ini — bos pun perasan usaha kau. Badan bayar harganya sikit.`; break;
     }
+    case "fokus-bisnes": {
+      /* tiada tunai terus — untung dikira sekali dalam kewangan tahunan,
+         aktiviti ini cuma bagi bonus 10% sekali pada kiraan berikutnya */
+      g.flags.bisnes_boost = 1;
+      applyEffects(g,{stats:{reputasi:3,disiplin:2,kebahagiaan:1,kesihatan:-2}});
+      log = "Tahun ni kau fokus urus kedai betul-betul — susun stok, layan pelanggan tetap, dan pastikan orang balik lagi. Penat, tapi nama kedai kau makin orang kenal.";
+      break;
+    }
     case "gig": {
       const earn = rnd(500,1200);
       g.cash += earn; g.financeMode = "gig";
@@ -4352,17 +5176,29 @@ function doActivityCore(prev:Game, act:Activity):Game {
       break;
     }
     case "cari-kerja": {
+      /* Pemilik bisnes yang mencari kerja tetap kekal peniaga —
+         aktiviti ini tidak menukar dia jadi penganggur/gig. */
+      const ownerSeeking = isBusinessSeeking(g);
       g.financeMode = "cari";
       const chance = jobOfferChance(g);
       if (Math.random()<chance) {
         const job = g.unemployedYears>=2 ? assignAnyJob(g) : assignJob(g.qualification, g.state, g.spm?.category);
         g.job = job; g.status = job.title; g.unemployedYears = 0;
+        delete g.flags.bisnes_cari_kerja;
         if (job.formal) g.everFormal = true;
         applyEffects(g,{stats:{kebahagiaan:5,reputasi:2}});
-        log=`Usaha cari kerja berhasil: diterima sebagai ${job.title}. Lega sangat — penantian tu akhirnya berbaloi.`;
+        const bawah = jobAlignmentLabel(job.title,g.qualification,job.yearsExp)==="Bawah kelayakan"
+          ? ` Ini kerja bawah kelayakan (peringkat ${jobTier(job.title)}) berbanding kelayakan kau ${g.qualification} — ambil dulu, naik kemudian.` : "";
+        log=ownerSeeking
+          ? `Usaha cari kerja berhasil: diterima sebagai ${job.title}.${bawah} Perniagaan sendiri jadi bisnes sampingan lepas ni.`
+          : `Usaha cari kerja berhasil: diterima sebagai ${job.title}.${bawah} Lega sangat — penantian tu akhirnya berbaloi.`;
       } else {
+        if (ownerSeeking){ g.flags.bisnes_cari_kerja = true;
+          g.status = "Peniaga · Mencari kerja tetap"; g.unemployedYears = 0; }
         applyEffects(g,{stats:{kepintaran:2,disiplin:2,kebahagiaan:-2}});
-        log="Hantar permohonan, pergi interview, tapi belum rezeki tahun ini. Pengalaman interview tu tetap berguna.";
+        log=ownerSeeking
+          ? "Hantar permohonan sambil urus kedai, pergi interview, tapi belum rezeki tahun ini. Perniagaan tetap jalan macam biasa."
+          : "Hantar permohonan, pergi interview, tapi belum rezeki tahun ini. Pengalaman interview tu tetap berguna.";
       }
       break;
     }
@@ -4392,26 +5228,60 @@ function salaryRangeMonthly(qual:string, spmCat?:string):[number,number] {
     default: return [1700,1750];
   }
 }
-function assignJob(qual:string, state:string="Selangor", spmCat?:string):Job {
-  const titles:Record<string,[string,boolean][]> = {
-    "Pascasiswazah":[["Doktor Pakar",true],["Pensyarah",true],["Peguam Kanan",true],["Arkitek Kanan",true]],
-    "Ijazah":[["Doktor",true],["Software Developer",true],["Jurutera",true],["Guru",true],["Peguam",true],["Arkitek",true],["Akauntan",true],["Pegawai Bank",true]],
-    "Diploma":[["Jururawat",true],["Penjawat Awam",true],["Freelancer",false],["Eksekutif Pemasaran Muda",true]],
-    "Sijil Kemahiran":[["Juruteknik",true],["Chef",true],["Mekanik Bengkel",true],["Pendawai Elektrik",true]],
-    "Sijil Kemahiran Asas":[["Pembantu Bengkel",true],["Pembantu Juruteknik",true],["Pembantu Chef",true]],
-    "STPM":[["Pembantu Tadbir",true],["Kerani Kanan",true]],
-    "Matrikulasi":[["Kerani Pentadbiran",true],["Pembantu Jualan",true]],
-    "SPM":[["Polis",true],["Tentera",true],["Peniaga",false],["Usahawan",false],["Pemandu",true],["Pengawal Keselamatan",true],["Kerani Pentadbiran",true]],
-  };
-  const fallback:[string,boolean][] = [["Pekerja Kilang",true],["Pembantu Kedai",true],["Rider Penghantar (tidak formal)",false],["Petani",false],["Nelayan",false]];
-  const [title,formal] = pick(titles[qual]||fallback);
-  let [lo,hi] = salaryRangeMonthly(qual, spmCat);
-  const mult = HIGH_COST.includes(state) ? 1.15 : MID_COST.includes(state) ? 1 : 0.92;
-  lo = Math.round(lo*mult/10)*10; hi = Math.round(hi*mult/10)*10;
-  if (formal) { lo = Math.max(1700,lo); hi = Math.max(lo,hi); }
-  else { lo = 1400; hi = 1750; }
-  const monthly = rnd(lo,hi);
-  return { title, salary: monthly*12, yearsExp:0, formal };
+/* Jawatan bidang khusus peringkat masuk: setiap bidang yang
+   ditawarkan ada sekurang-kurangnya satu jawatan align pada
+   peringkat kelayakan itu. */
+const FIELD_JOB_ENTRY:Record<string,Record<string,string>> = {
+  "Sijil Kemahiran Asas":{Kulinari:"Pembantu Chef",Automotif:"Pembantu Bengkel",
+    Elektrikal:"Pembantu Pendawai Elektrik","Jahitan dan Fesyen":"Pembantu Jahitan",
+    Kecantikan:"Jurukecantikan","Sokongan IT":"Pembantu Sokongan IT"},
+  "Sijil Kemahiran":{Kulinari:"Pembantu Chef",Automotif:"Pembantu Mekanik",
+    Elektrikal:"Pembantu Pendawai Elektrik","Jahitan dan Fesyen":"Pembantu Jahitan",
+    Kecantikan:"Jurukecantikan","Sokongan IT":"Pembantu Sokongan IT"},
+  "Diploma":{Kejururawatan:"Jururawat",Pemasaran:"Eksekutif Pemasaran Muda",
+    Perniagaan:"Eksekutif Pemasaran Muda",Perakaunan:"Pembantu Akaun",
+    Kejuruteraan:"Juruteknik","Teknologi Maklumat":"Pereka Grafik",
+    "Pendidikan Awal Kanak-kanak":"Guru Tadika",Senibina:"Pelukis Pelan",
+    Kulinari:"Demi Chef",Pentadbiran:"Penjawat Awam"},
+  "Ijazah":{Perubatan:"Doktor Pelatih",Farmasi:"Ahli Farmasi",
+    Pergigian:"Doktor Pergigian",Guaman:"Peguam Pelatih",
+    Kejuruteraan:"Jurutera Siswazah",Perakaunan:"Eksekutif Akaun Muda",
+    Pendidikan:"Guru","Sains Komputer":"Software Developer Muda",
+    Perniagaan:"Pegawai Bank",Senibina:"Arkitek Siswazah",
+    Kejururawatan:"Jururawat",Pentadbiran:"Pegawai Bank"},
+};
+FIELD_JOB_ENTRY["Pascasiswazah"] = {...FIELD_JOB_ENTRY["Ijazah"],
+  Perubatan:"Pegawai Perubatan",Guaman:"Peguam",Senibina:"Arkitek",
+  Kejuruteraan:"Jurutera","Sains Komputer":"Software Developer"};
+const UMUM_JOB_ENTRY:Record<string,string[]> = {
+  "Pascasiswazah":["Pensyarah Muda","Eksekutif Operasi Muda","Penyelia"],
+  "Ijazah":["Eksekutif Operasi Muda","Penyelia","Pegawai Khidmat Pelanggan"],
+  "Diploma":["Eksekutif Operasi Muda","Penyelia","Pegawai Khidmat Pelanggan","Kerani Pentadbiran"],
+  "Sijil Kemahiran":["Pegawai Khidmat Pelanggan","Kerani Pentadbiran","Pembantu Kedai"],
+  "Sijil Kemahiran Asas":["Pembantu Kedai","Pembantu Dapur","Kerani Pentadbiran"],
+  "STPM":["Pembantu Tadbir","Kerani Pentadbiran"],
+  "Matrikulasi":["Kerani Pentadbiran","Pembantu Jualan"],
+  "SPM":["Polis","Tentera","Pemandu","Pengawal Keselamatan","Kerani Pentadbiran","Jurujual","Pegawai Khidmat Pelanggan"],
+};
+function makeJobOffer(entryTitle:string, qual:string, state:string,
+  spmCat?:string, yearsExp=0):Job {
+  const title = equivalentRungTitle(entryTitle,yearsExp,qual);
+  const [lo,hi] = jobTierSalaryRange(title,state,qual,spmCat);
+  return { title, salary:rnd(lo,hi)*12, yearsExp:Math.max(0,yearsExp),
+    formal:jobFormal(title) };
+}
+function assignJob(qual:string, state:string="Selangor", spmCat?:string,
+  yearsExp=0, bidang?:string|null):Job {
+  /* Tawaran disemak ikut bidang pengajian semasa dijana: bidang
+     khusus hanya jawatan bidang itu, selebihnya kerja umum yang
+     sesuai peringkat. Tiada bidang (SPM/STPM/Matrikulasi) = umum. */
+  const fieldTitle = bidang ? FIELD_JOB_ENTRY[qual]?.[bidang] : undefined;
+  const umum = UMUM_JOB_ENTRY[qual]
+    || ["Pekerja Kilang","Pembantu Kedai","Rider Tetap","Pembantu Gudang","Pembantu Dapur"];
+  const pool = fieldTitle ? [fieldTitle,fieldTitle,...umum] : umum;
+  const entry = pick(pool.filter(t=>jobMatchesBidang(t,bidang||null)
+    && canHoldJob(equivalentRungTitle(t,yearsExp,qual),qual,yearsExp,bidang||null)));
+  return makeJobOffer(entry||umum[0],qual,state,spmCat,yearsExp);
 }
 
 /* ===== Draft 1.5: kewangan logik ===== */
@@ -4438,10 +5308,38 @@ function jobOfferChance(g:Game):number {
   return Math.max(0.1, Math.min(0.9, c));
 }
 function assignAnyJob(g:Game):Job {
-  const title = pick(["Pembantu Kedai","Operator Kilang","Rider Tetap","Pembantu Gudang","Pekerja Pembersihan","Pembantu Dapur"]);
-  const mult = HIGH_COST.includes(g.state)?1.15:MID_COST.includes(g.state)?1:0.92;
-  const monthly = Math.max(1700, Math.round(rnd(1700,1950)*mult/10)*10);
-  return { title, salary:monthly*12, yearsExp:0, formal:true };
+  /* Selepas 2 tahun menganggur: kerja BAWAH kelayakan — satu peringkat
+     bawah kelayakan pemain (jawatan dan lantai gaji ikut peringkat itu),
+     bukan rata peringkat Tiada SPM untuk graduan. */
+  const qr = qualRank(sanitizeQual(g.qualification));
+  const exp = Math.max(0,Number(g.flags?.pengalaman_kerja||0));
+  if (qr>=2) return assignJob(QUAL_BY_RANK[qr-1],g.state,g.spm?.category,exp,g.bidangPengajian);
+  const entry = pick(["Pembantu Kedai","Operator Kilang","Rider Tetap","Pembantu Gudang","Pekerja Pembersihan","Pembantu Dapur"]);
+  const title = equivalentRungTitle(entry,exp,g.qualification);
+  const [lo,hi] = jobTierSalaryRange(title,g.state,g.qualification,g.spm?.category);
+  const monthly = Math.max(1700, rnd(lo,Math.max(hi,1950)));
+  return { title, salary:monthly*12, yearsExp:exp, formal:true };
+}
+/* Jambatan pengalaman pemain: ≥8 tahun membuka satu peringkat atas
+   untuk jawatan tidak terkawal sahaja, dilabel "Ikut pengalaman". */
+function assignJobWithExperience(g:Game):Job {
+  const qr = qualRank(sanitizeQual(g.qualification));
+  const exp = g.job?.yearsExp||Math.max(0,Number(g.flags?.pengalaman_kerja||0));
+  if (exp>=8 && qr<5 && Math.random()<0.45){
+    /* jambatan pengalaman: satu peringkat atas, tidak terkawal, dan
+       anak tangga itu memang layak ikut pengalaman semasa */
+    const pool = Object.keys(JOB_TIER).filter(t=>
+      jobTierRank(t)===qr+1 && !REGULATED_JOBS.has(t)
+      && jobMatchesBidang(t,g.bidangPengajian||null)
+      && allowedRungTitle(t,exp,g.qualification)===t);
+    if (pool.length){
+      const title = pick(pool);
+      const [lo,hi] = jobTierSalaryRange(title,g.state,g.qualification,g.spm?.category);
+      return { title, salary:rnd(lo,hi)*12, yearsExp:exp, formal:jobFormal(title) };
+    }
+  }
+  /* tukar kerja biasa: anak tangga setara jumlah pengalaman semasa */
+  return assignJob(g.qualification,g.state,g.spm?.category,exp,g.bidangPengajian);
 }
 /* Bayar belanja: tunai dahulu, kekurangan jadi hutang keluarga terhad,
    selebihnya belanja dipotong — Baki Bank tidak sesekali negatif. */
@@ -4705,7 +5603,7 @@ const EVENTS: EventDef[] = [
  {id:"kawan-lama-mesej",min:20,max:75,cat:"Persahabatan",title:"Kawan Lama Mesej",repeatable:true,
   text:"Nombor lama muncul dalam telefon: kawan zaman sekolah yang dah bertahun tak borak. 'Wei, apa khabar? Lama gila tak jumpa.'",
   choices:[
-   {label:"Balas dan ajak jumpa",outcome:"Korang jumpa dan borak macam masa tak pernah berlalu. Ada kawan yang memang tak perlukan penyelenggaraan.",eff:{stats:{kebahagiaan:5},cash:-50}},
+   {label:"Balas dan ajak jumpa",outcome:"Korang jumpa dan borak macam masa tak pernah berlalu. Ada kawan yang memang tak perlukan dijaga selalu.",eff:{stats:{kebahagiaan:5},cash:-50}},
    {label:"Balas mesra, borak dalam telefon",outcome:"Borak panjang dalam telefon pasal hidup masing-masing. Kau senyum sorang-sorang lepas tu.",eff:{stats:{kebahagiaan:3}}},
    {label:"Baca, tak balas",outcome:"Kau baca dan tangguh balas sampai terlupa. Seminggu kemudian rasa bersalah sikit.",eff:{stats:{kebahagiaan:-2}}}]},
  {id:"rakan-sekerja-susah",min:19,max:59,cat:"Kerja",title:"Rakan Sekerja Tengah Susah",needWorking:true,repeatable:true,
@@ -4891,7 +5789,7 @@ function openLicenseEvent(prev:Game, kind:LicenseKind):Game {
   return g;
 }
 /* Semak semula popup tersimpan/tertunda sebelum dipapar. */
-function revalidatePending(g:Game):void {
+function revalidatePending (g:Game):void {
   const ev=g.pending;
   if (!ev) return;
   if (ev.id==="lesen-motor"||ev.id==="lesen-kereta"){
@@ -5522,7 +6420,7 @@ function packNeedOk(g:Game,need:string):boolean {
   }
 }
 const PACK_PLACEHOLDERS = new Set(["parent","friend","homeArea","prev","state",
-  "sibling","spouse","interest","talent","customer","name"]);
+  "sibling","spouse","interest","talent","customer","name","job","bidang"]);
 function packPlaceholdersOk(g:Game,text:string,prev=""):boolean {
   for (const m of String(text||"").matchAll(/\{(\w+)\}/g)){
     const k=m[1];
@@ -5532,6 +6430,8 @@ function packPlaceholdersOk(g:Game,text:string,prev=""):boolean {
     if (k==="sibling"&&!packSibling(g)) return false;
     if (k==="spouse"&&!partnerOf(g)) return false;
     if (k==="customer"&&!g.job) return false;
+    if (k==="job"&&!g.job) return false;
+    if (k==="bidang"&&!(g.studying?.bidangPengajian||g.bidangPengajian)) return false;
     if (k==="prev"&&!prev) return false;
   }
   return true;
@@ -5550,6 +6450,8 @@ function packFill(g:Game,text:string,prev=""):string {
     .replaceAll("{interest}",lowFirst((g.interests||[])[0]||"benda kegemaran kau"))
     .replaceAll("{talent}",lowFirst(g.talent||"benda yang kau pandai"))
     .replaceAll("{customer}",customerLabel(g.job?.title||null))
+    .replaceAll("{job}",g.job?.title||"kerja kau")
+    .replaceAll("{bidang}",String(g.studying?.bidangPengajian||g.bidangPengajian||"bidang kau"))
     .replaceAll("{name}",g.nameShort);
 }
 function packBeatSeenIds(g:Game):Set<string> {
@@ -5631,6 +6533,12 @@ function packContentViolations():string[] {
     if (b.min>b.max) out.push(`${b.id}: julat umur terbalik`);
     for (const m of b.text.matchAll(/\{(\w+)\}/g))
       if (!PACK_PLACEHOLDERS.has(m[1])) out.push(`${b.id}: placeholder {${m[1]}} tidak dikenali`);
+  }
+  for (const b of CONTEXT_BEATS){ claim(b.id);
+    if (b.min>b.max) out.push(`${b.id}: julat umur terbalik`);
+    for (const m of b.text.matchAll(/\{(\w+)\}/g))
+      if (!PACK_PLACEHOLDERS.has(m[1])) out.push(`${b.id}: placeholder {${m[1]}} tidak dikenali`);
+    if (/ \/ /.test(b.text)) out.push(`${b.id}: pilihan slash dalam story`);
   }
   for (const p of PACK_POPUPS){ claim(p.id);
     if (p.choices.length<2) out.push(`${p.id}: pilihan kurang 2`);
@@ -6271,6 +7179,50 @@ function runEarlyChildhoodAudit(seed:number){
     pass:failures.length===0};
 }
 
+/* ===== Beat kontekstual 3.3.0: ikut umur tepat + keadaan hidup ===== */
+function contextNeedOk(g:Game,need:string):boolean {
+  const kids=livingChildren(g);
+  switch(need||""){
+    case "belajar-bidang": return !!g.studying
+      && !!(g.studying.bidangPengajian||g.bidangPengajian);
+    case "kerja-fizikal": return !!g.job&&!g.retired&&!!workRiskLevel(g.job.title);
+    case "bisnes": return !!g.flags.ada_bisnes&&g.age<60&&!g.retired;
+    case "belum-kerja": return g.age>=18&&g.age<60&&!g.job&&!g.studying
+      &&!g.flags.ada_bisnes&&!g.retired;
+    case "freelance": return g.age>=18&&!g.job&&!g.retired
+      &&(isBusinessSeeking(g)||hasActiveGigIncome(g));
+    case "tinggal-mak-ayah": return g.age>=18&&!!aliveParent(g)
+      &&!g.spouseId&&!g.flags.ada_rumah;
+    case "tinggal-sendiri": return g.age>=18&&(tinggalMenyewa(g)||!!g.flags.ada_rumah);
+    case "dapur-rumah": return g.age>=13&&(!!aliveParent(g)||!!partnerOf(g)
+      ||tinggalMenyewa(g)||!!g.flags.ada_rumah);
+    case "anak-kecil": return kids.some(n=>n.age>=3&&n.age<=5);
+    case "duit-ketat": return g.age>=18&&g.cash<1800;
+    case "duit-lega": return g.age>=18&&g.cash>=8000;
+    case "pernah-kahwin": return !!g.everMarried&&!g.spouseId;
+    case "banjir": return floodContextOf(g)||EAST_COAST.includes(g.state);
+    case "pencen": return !!g.retired;
+    default: return packNeedOk(g,need);
+  }
+}
+function chooseContextBeat(g:Game):{id:string;cat:string;text:string;effCode?:string}|null {
+  const seen=packBeatSeenIds(g);
+  const recent=g.recentStoryCategories||[];
+  let pool=CONTEXT_BEATS.filter(b=>g.age>=b.min&&g.age<=b.max&&!seen.has(b.id)
+    &&contextNeedOk(g,b.need)&&packPlaceholdersOk(g,b.text));
+  if (!pool.length) return null;
+  /* rentas hidup: yang belum pernah keluar dalam hidup sebelum ini dahulu */
+  const unseenCross=pool.filter(b=>!crossLifeVariantMemory[`ctx:${b.id}`]?.count);
+  if (unseenCross.length) pool=unseenCross;
+  const weighted=pool.map(b=>({b,w:(b.rare?0.35:1)*(b.money?0.45:1)
+    *(b.need?1.6:1)*(recent[recent.length-1]===b.cat?0.2:1)}));
+  let roll=nextRandom(g)*weighted.reduce((s,x)=>s+x.w,0);
+  let chosen=weighted[weighted.length-1].b;
+  for (const x of weighted){ roll-=x.w; if (roll<=0){ chosen=x.b; break; } }
+  noteVariantInGame(g,`ctx:${chosen.id}`);
+  return {id:chosen.id,cat:chosen.cat,text:packFill(g,chosen.text),effCode:chosen.effCode};
+}
+
 /* Tulis beat tahunan: satu beat utama + paling banyak satu ayat NPC penting. */
 function writeAnnualBeat(g:Game, bigFinanceInput:string|string[], npcNote:string){
   const bigFinanceNotes = (Array.isArray(bigFinanceInput)?bigFinanceInput:[bigFinanceInput])
@@ -6281,6 +7233,36 @@ function writeAnnualBeat(g:Game, bigFinanceInput:string|string[], npcNote:string
   g.storyBeatHistory = g.storyBeatHistory||[];
   g.recentEventCategories = g.recentEventCategories||[];
   delete g.flags.pack_beat_tahun;
+  /* Plot twist tahun ni sudah ditulis dalam log sebagai beat utama —
+     jangan tambah beat kedua; nota kematian orang rapat kekal sendiri. */
+  if (Number(g.flags.twist_tahun||0)===g.age){
+    delete g.flags.twist_tahun;
+    const support=annualNoteForAge(g.age,npcNote);
+    if (/meninggal dunia/i.test(support)
+        && /^(Mak|Ayah|Datuk|Nenek|Abang|Kakak|Adik|Anak|Cucu|Pasangan|Kawan rapat)/i.test(support))
+      addLog(g,`Umur ${g.age}`,support,"peristiwa");
+    return;
+  }
+  /* Beat kontekstual: spesifik ikut keadaan hidup, sekali seumur hidup,
+     bukan semua pasal duit (pemberat duit diturunkan). */
+  if (!bigFinance && g.age>=8 && g.age!==13 && nextRandom(g)<0.5){
+    const ctxBeat=chooseContextBeat(g);
+    if (ctxBeat){
+      const support=annualNoteForAge(g.age,npcNote);
+      g.seenStoryTemplateIds.push({id:ctxBeat.id,age:g.age});
+      g.recentStoryCategories.push(ctxBeat.cat);
+      g.recentStoryCategories=g.recentStoryCategories.slice(-12);
+      g.storyBeatHistory.push({age:g.age,cat:ctxBeat.cat,templateId:ctxBeat.id});
+      g.storyBeatHistory=g.storyBeatHistory.slice(-160);
+      if (ctxBeat.effCode) applyEffects(g,parseEffCode(ctxBeat.effCode));
+      if (/meninggal dunia/i.test(support)
+          && /^(Mak|Ayah|Datuk|Nenek|Abang|Kakak|Adik|Anak|Cucu|Pasangan|Kawan rapat)/i.test(support)){
+        addLog(g,`Umur ${g.age}`,ctxBeat.text,"tahun");
+        addLog(g,`Umur ${g.age}`,support,"peristiwa");
+      } else addLog(g,`Umur ${g.age}`,ctxBeat.text+(support?" "+support:""),"tahun");
+      return;
+    }
+  }
   /* Beat pek: sekali seumur hidup, tidak mengatasi kewangan besar
      atau milestone Tahun 1/Tingkatan 1, dan tidak serentak popup pek. */
   if (!bigFinance && g.age>=2 && g.age!==7 && g.age!==13
@@ -6397,6 +7379,23 @@ function runStoryAudit(seed:number, current?:Game|null){
   if (maxPct>35) failures.push(`Kategori ${maxCat} ${maxPct.toFixed(1)}% melebihi 35% — cooldown kategori tidak cukup kuat untuk peringkat umur itu.`);
   if (repeats>0) failures.push(`Template berulang dalam 10 tahun: ${repeats} kali — pool template kategori terlibat terlalu kecil.`);
   if (routineFinance>0) failures.push(`Ayat kewangan rutin: ${routineFinance} — kewangan sepatutnya hanya peristiwa besar/krisis.`);
+  /* Ujian 3.3.0: pool kontekstual cukup tiap peringkat, bayi dan
+     kanak-kanak kecil tiada twist jalan raya, mati langgar lori hanya
+     melalui roadTwistYear yang tulis konteks perjalanan dahulu. */
+  for (const [lo,hi] of [[7,12],[13,17],[18,25],[26,40],[41,60],[61,120]] as [number,number][]){
+    const n=CONTEXT_BEATS.filter(b=>b.min<=hi&&b.max>=lo).length;
+    if (n<14) failures.push(`Pool beat kontekstual umur ${lo}–${hi} cuma ${n}, bawah 14.`);
+  }
+  const babyRoad={jobTitle:"Rider Penghantar",hasMotor:true,hasCar:true,studying:false,
+    working:true,business:true,retired:false,health:90,rain:true,physicalJob:true};
+  if (roadExposure({age:1,...babyRoad})||roadExposure({age:5,...babyRoad}))
+    failures.push("Bayi atau kanak-kanak kecil ada pendedahan twist jalan raya.");
+  const kidRoad=roadExposure({age:9,...babyRoad});
+  if (kidRoad&&kidRoad.fatalShare>0)
+    failures.push("Kanak-kanak sekolah ada hasil mati dalam twist jalan raya.");
+  const moneyBeats=CONTEXT_BEATS.filter(b=>b.money).length;
+  if (moneyBeats>CONTEXT_BEATS.length*0.2)
+    failures.push(`Beat kontekstual pasal duit ${moneyBeats}/${CONTEXT_BEATS.length} terlalu banyak.`);
   const currentCounts:Record<string,number>={};
   for (const h of current?.storyBeatHistory||[]) currentCounts[h.cat]=(currentCounts[h.cat]||0)+1;
   const early=runEarlyChildhoodAudit(seed);
@@ -6585,16 +7584,194 @@ const PATH_LABEL:Record<string,string> = {
   matrikulasi:"Matrikulasi / Asasi", diploma:"Diploma", stpm:"STPM",
   tvet:"Sijil / TVET", tvet_asas:"TVET Asas",
 };
-function studyingFor(path:string):Studying {
+const PATH_QUAL:Record<string,string> = {diploma:"Diploma",ijazah:"Ijazah",
+  tvet:"Sijil Kemahiran",tvet_asas:"Sijil Kemahiran Asas",pascasiswazah:"Pascasiswazah"};
+const BIDANG_PATHS = Object.keys(PATH_QUAL);
+function qualForPath(path:string):string|null { return PATH_QUAL[path]||null; }
+function bidangListForQual(qual:string):string[] {
+  return qual==="Pascasiswazah" ? BIDANG_BY_QUAL["Ijazah"] : (BIDANG_BY_QUAL[qual]||[]);
+}
+function isConcreteBidang(qual:string, bidang:any):boolean {
+  return typeof bidang==="string" && bidang!=="Umum"
+    && bidangListForQual(qual).includes(bidang);
+}
+function playerQualDisplay(g:Game):string {
+  return qualDisplay(g.qualification,g.bidangPengajian);
+}
+const BIDANG_RELATED:Record<string,string[]> = {
+  Pemasaran:["Perniagaan"],"Teknologi Maklumat":["Sains Komputer"],
+  "Pendidikan Awal Kanak-kanak":["Pendidikan"],Kulinari:["Perniagaan"],
+  Pentadbiran:["Perniagaan"],Perniagaan:["Perniagaan"],
+};
+/* Bidang yang pemain memang layak masuk sahaja ditunjuk — yang
+   terkunci subjek SPM tidak dipapar langsung. Sambung peringkat
+   seterusnya dalam bidang berkaitan tetap terbuka. */
+function eligibleBidang(g:Game, qual:string):string[] {
+  return bidangListForQual(qual).filter(b=>
+    !bidangLockReason(b,g.spm)
+    || b===g.bidangPengajian
+    || (g.bidangPengajian ? (BIDANG_RELATED[g.bidangPengajian]||[]).includes(b) : false));
+}
+function studyingFor(path:string, bidang?:string|null):Studying {
+  const qual = qualForPath(path);
+  const label = qual && bidang ? qualDisplay(qual,bidang)
+    : path==="tvet" ? "Sijil Kemahiran" : path==="tvet_asas" ? "Sijil Kemahiran Asas"
+    : qual || (path==="matrikulasi"?"Matrikulasi / Asasi":"STPM (Tingkatan 6)");
+  const base = {path,label,bidangPengajian:bidang||undefined};
   switch(path){
-    case "matrikulasi": return {path,label:"Matrikulasi / Asasi",yearsLeft:1,totalYears:1,yearlyLoan:0,yearlyNet:-600};
-    case "diploma": return {path,label:"Diploma",yearsLeft:3,totalYears:3,yearlyLoan:8000,yearlyNet:-600};
-    case "stpm": return {path,label:"STPM (Tingkatan 6)",yearsLeft:2,totalYears:2,yearlyLoan:0,yearlyNet:-300};
-    case "tvet": return {path,label:"Sijil / TVET",yearsLeft:2,totalYears:2,yearlyLoan:0,yearlyNet:-1200};
-    case "ijazah": return {path,label:"Ijazah",yearsLeft:3,totalYears:3,yearlyLoan:12000,yearlyNet:-600};
-    case "pascasiswazah": return {path,label:"Pascasiswazah",yearsLeft:2,totalYears:2,yearlyLoan:0,yearlyNet:-1200};
-    default: return {path:"tvet_asas",label:"TVET Asas",yearsLeft:1,totalYears:1,yearlyLoan:0,yearlyNet:-600};
+    case "matrikulasi": return {...base,yearsLeft:1,totalYears:1,yearlyLoan:0,yearlyNet:-600};
+    case "diploma": return {...base,yearsLeft:3,totalYears:3,yearlyLoan:8000,yearlyNet:-600};
+    case "stpm": return {...base,yearsLeft:2,totalYears:2,yearlyLoan:0,yearlyNet:-300};
+    case "tvet": return {...base,yearsLeft:2,totalYears:2,yearlyLoan:0,yearlyNet:-1200};
+    case "ijazah": return {...base,yearsLeft:3,totalYears:3,yearlyLoan:12000,yearlyNet:-600};
+    case "pascasiswazah": return {...base,yearsLeft:2,totalYears:2,yearlyLoan:0,yearlyNet:-1200};
+    default: return {...base,path:"tvet_asas",yearsLeft:1,totalYears:1,yearlyLoan:0,yearlyNet:-600};
   }
+}
+/* Aliran wajib permohonan: peringkat dipilih dahulu, kemudian
+   bidang/kursus yang layak, barulah permohonan dihantar dan
+   keputusan tawaran keluar menyebut kursus penuh. Tiada permohonan
+   dihantar jika bidang kosong. Konteks: permohonan/enrol = aliran
+   baharu; tawaran-semula / pembiayaan-semula = save lama yang
+   pending modal generik — tetapkan bidang dahulu, kemudian kembali
+   ke langkah yang sama (tawaran tidak hilang, pembiayaan belum
+   terpilih); sedang-belajar / tamat = bidang pengajian lama. */
+function kursusPenuh(path:string, bidang?:string|null):string {
+  const qual = qualForPath(path);
+  return qual && bidang ? qualDisplay(qual,bidang)
+    : PATH_LABEL[path] || studyingFor(path).label;
+}
+function permohonanBidang(g:Game, path:string):string|null {
+  const qual = qualForPath(path);
+  if (!qual) return null;
+  for (const b of [g.flags.permohonan_bidang,g.flags.pembiayaan_bidang,
+      g.flags.bidang_pengajian,g.bidangPengajian])
+    if (isConcreteBidang(qual,b)) return b as string;
+  return null;
+}
+function bidangSubjekLine(g:Game, bidang:string|null):string {
+  if (!g.spm) return "";
+  const subj:Record<string,string[]> = {
+    Kejururawatan:["Sains","Matematik"],Perubatan:["Sains","Matematik"],
+    Farmasi:["Sains","Matematik"],Pergigian:["Sains","Matematik"],
+    Kejuruteraan:["Sains","Matematik"],Guaman:["Bahasa Melayu","Bahasa Inggeris"],
+    Perakaunan:["Matematik"],Senibina:["Matematik"],
+    "Sains Komputer":["Matematik"],"Teknologi Maklumat":["Matematik"],
+    Pendidikan:["Bahasa Melayu"],"Pendidikan Awal Kanak-kanak":["Bahasa Melayu"],
+  };
+  const list = (bidang && subj[bidang]) || ["Bahasa Melayu"];
+  const parts = list.map(s=>`${s} gred ${spmGrade(g.spm!,s)}`);
+  return ` Kredit subjek berkaitan dalam slip kau — ${parts.join(" dan ")} — memang antara yang mereka semak.`;
+}
+function pilihBidangEvent(g:Game, path:string, context:string):PendingEvent {
+  const qual = qualForPath(path) || "Diploma";
+  const list = eligibleBidang(g,qual);
+  const fixing = ["sedang-belajar","tamat","tawaran-semula","pembiayaan-semula"].includes(context);
+  const choices:Choice[] = list.map(bidang=>{
+    const full = qualDisplay(qual,bidang);
+    const fieldJob = FIELD_JOB_ENTRY[qual]?.[bidang];
+    const sub = fieldJob ? `Laluan kerja: ${equivalentRungTitle(fieldJob,0,qual)} dan kerja umum`
+      : "Laluan kerja ikut bidang ini dan kerja umum";
+    const flags = {bidang_pengajian:bidang,bidang_path:path,bidang_context:context,
+      laluan_selepas_spm:path};
+    if (context==="sedang-belajar" && g.studying){
+      const st = {...g.studying,label:full,bidangPengajian:bidang};
+      return {label:full,sub,
+        outcome:`Bidang pengajian kau ditetapkan: ${full}. Pengajian kau diteruskan sebagai Pelajar ${full} — baki ${st.yearsLeft} tahun lagi.`,
+        eff:{studying:st,bidangPengajian:bidang,status:`Pelajar ${full} · ${st.yearsLeft} tahun lagi`,flags}};
+    }
+    if (context==="tamat"){
+      return {label:full,sub,
+        outcome:`Bidang pengajian kau ditetapkan: ${full}. Kelayakan akhir kau: ${full}. Tawaran kerja dijana semula ikut bidang ${bidang}.`,
+        eff:{bidangPengajian:bidang,qualification:qual,status:`Graduan ${full}`,flags,chain:"graduasi"}};
+    }
+    if (path==="diploma"||path==="ijazah"){
+      return {label:full,sub:`${sub} · pilih pembiayaan selepas ini`,
+        outcome:`Kau pilih ${full}. Sekarang pilih pembiayaan — PTPTN hanya jika kau pilih ambil.`,
+        eff:{bidangPengajian:bidang,flags:{...flags,pembiayaan_path:path,
+          pembiayaan_bidang:bidang,permohonan_bidang:bidang},chain:"pembiayaan"}};
+    }
+    const st = studyingFor(path,bidang);
+    return {label:full,sub:`${st.totalYears} tahun · ${sub}`,
+      outcome:`Kau daftar sebagai Pelajar ${full}. Tempoh pengajian ${st.totalYears} tahun bermula sekarang.`,
+      eff:{studying:st,bidangPengajian:bidang,status:`Pelajar ${full}`,
+        flags,stats:{kebahagiaan:4,reputasi:2}}};
+  });
+  return { id:fixing?"tetapkan-bidang":"pilih-bidang",
+    category:context==="pembiayaan-semula"?"PILIH BIDANG":"Pendidikan",
+    title:context==="pembiayaan-semula"?`Pilih Bidang ${qual} Dulu`
+      :fixing?"Tetapkan bidang pengajian kau":`Pilih Bidang ${qual}`,
+    text:context==="pembiayaan-semula"
+      ? `Pilih bidang pengajian ${qual} kau dulu sebelum tentukan pembiayaan. Lepas bidang dipilih, modal pembiayaan akan sebut nama kursus penuh — dan hutang hanya wujud jika kau sendiri pilih ambil PTPTN.`
+      :fixing
+      ? `Pengajian ${qual} kau belum ada bidang yang ditetapkan, jadi tawaran kerja belum boleh disemak dengan betul. Pilih bidang yang kau memang belajar — hanya bidang yang kau layak masuk ditunjuk. Lepas ni kelayakan kau disebut penuh, contoh ${choices[0]?.label||qual}.`
+      : `Peringkat ${qual} dah dipilih. Sekarang pilih bidang/kursus yang kau nak belajar — hanya bidang yang kau layak masuk ditunjuk. Enrolment hanya disahkan lepas bidang dipilih, dan nama kursus penuh inilah yang akan ikut kau sampai tamat pengajian.`,
+    choices };
+}
+function bidangFixContext(g:Game):{path:string;context:string}|null {
+  /* Save lama: pending pembiayaan generik ("Macam Mana Nak Bayar
+     Diploma?") dipintas semasa load — pilih bidang dahulu. */
+  const pendingTitle = String(g.pending?.title||"");
+  if (g.pending?.id==="pembiayaan" || /^Macam Mana Nak Bayar\b/.test(pendingTitle)){
+    const pPath = String(g.flags.pembiayaan_path
+      || (/Ijazah/.test(pendingTitle)?"ijazah":"diploma"));
+    const pQual = qualForPath(pPath);
+    const course = pendingTitle.replace(/^Macam Mana Nak Bayar\s+/,"")
+      .replace(/\?$/,"").trim();
+    const titleBidang = pQual && course.startsWith(pQual+" ")
+      ? course.slice(pQual.length+1) : null;
+    if (pQual && isConcreteBidang(pQual,titleBidang)) return null;
+    if (pQual && permohonanBidang(g,pPath)) return null;
+    if (pQual) return {path:pPath,context:"pembiayaan-semula"};
+  }
+  if (g.studying && BIDANG_PATHS.includes(g.studying.path)){
+    const qual = qualForPath(g.studying.path)!;
+    const bidang = g.studying.bidangPengajian || g.bidangPengajian;
+    if (!isConcreteBidang(qual,bidang))
+      return {path:g.studying.path,context:"sedang-belajar"};
+  }
+  const qual = g.qualification;
+  if (bidangListForQual(qual).length && !isConcreteBidang(qual,g.bidangPengajian)
+      && (g.pending?.id==="graduasi" || g.eventQueue?.includes("graduasi")
+        || /^Graduan/.test(g.status||""))){
+    const path = Object.keys(PATH_QUAL).find(p=>PATH_QUAL[p]===qual)||"diploma";
+    return {path,context:"tamat"};
+  }
+  return null;
+}
+/* Save lama: modal generik/tawaran bercampur bidang tidak dipapar —
+   diganti modal tetapkan bidang. Cash/PTPTN/KWSP/sejarah tidak disentuh. */
+function repairBidangPending(g:Game):boolean {
+  /* Pending pembiayaan tersimpan yang tajuknya generik tetapi bidang
+     memang sudah ada dalam flags: jana semula modal pembiayaan supaya
+     tajuk sebut kursus penuh, tanpa cipta hutang. */
+  const pendingTitle = String(g.pending?.title||"");
+  if (g.pending?.id==="pembiayaan" || /^Macam Mana Nak Bayar\b/.test(pendingTitle)){
+    const pPath = String(g.flags.pembiayaan_path
+      || (/Ijazah/.test(pendingTitle)?"ijazah":"diploma"));
+    const pQual = qualForPath(pPath);
+    const course = pendingTitle.replace(/^Macam Mana Nak Bayar\s+/,"")
+      .replace(/\?$/,"").trim();
+    const titleBidang = pQual && course.startsWith(pQual+" ")
+      ? course.slice(pQual.length+1) : null;
+    if (pQual && permohonanBidang(g,pPath)
+        && !isConcreteBidang(pQual,titleBidang)){
+      g.pending = normalizePending(g,fundingEvent(g));
+      return true;
+    }
+  }
+  const fix = bidangFixContext(g);
+  if (!fix) return false;
+  const eduPending = !g.pending || ["graduasi","pembiayaan","tawaran","tawaran-kerja",
+    "cari-kerja-awal","pilih-bidang","tetapkan-bidang"].includes(g.pending.id);
+  if (eduPending){
+    g.pending = normalizePending(g,pilihBidangEvent(g,fix.path,fix.context));
+    g.eventQueue = (g.eventQueue||[]).filter(id=>id!=="graduasi"&&id!=="tetapkan-bidang");
+    return true;
+  }
+  if (!g.eventQueue.includes("tetapkan-bidang"))
+    g.eventQueue.unshift("tetapkan-bidang");
+  return true;
 }
 function rejectedPaths(g:Game):string[] {
   return String(g.flags.ditolak_tahun_ini||"").split(",").filter(Boolean);
@@ -6776,7 +7953,16 @@ function stpmGagalEvent(g:Game):PendingEvent {
 /* PTPTN hanya wujud jika pemain pilih ambil. */
 function fundingEvent(g:Game):PendingEvent {
   const path = String(g.flags.pembiayaan_path||"diploma");
-  const st = studyingFor(path);
+  const qual = qualForPath(path);
+  const bidang = permohonanBidang(g,path);
+  const st = studyingFor(path,bidang);
+  /* Kursus generik (bidang kosong / nama kursus peringkat sahaja /
+     nama kursus tidak mengandungi bidang) tidak boleh sampai ke
+     modal pembiayaan — pilih bidang dahulu, tiada hutang dicipta. */
+  if (qual && bidangListForQual(qual).length
+      && (!isConcreteBidang(qual,bidang) || st.label===qual
+        || !st.label.includes(String(bidang))))
+    return pilihBidangEvent(g,path,"pembiayaan-semula");
   const totalLoan = st.yearlyLoan*st.totalYears;
   const mk = (funding:string):Studying => ({...st, funding,
     yearlyLoan: funding==="ptptn" ? st.yearlyLoan : 0});
@@ -6812,13 +7998,45 @@ function firstJobFrameText(g:Game):string {
   return frame.text;
 }
 function jobOfferEvent(g:Game):PendingEvent {
-  const title = String(g.flags.tawaran_kerja_jawatan||"Pembantu Kedai");
-  const salary = Number(g.flags.tawaran_kerja_gaji||20400);
-  const job:Job = {title, salary, yearsExp:0, formal:true};
-  return { id:"tawaran-kerja", category:"Kerja", title:"Ada Tawaran Kerja",
-    text:`${firstJobFrameText(g)}Selepas ${g.unemployedYears>=2?"lebih dua tahun":"beberapa lama"} buat kerja sambilan dan cari peluang, ada tawaran: ${title}, gaji ${rm(Math.round(salary/12))} sebulan di ${g.state}, kerja formal dengan KWSP.`,
+  let title = String(g.flags.tawaran_kerja_jawatan||"Pembantu Kedai");
+  let salary = Number(g.flags.tawaran_kerja_gaji||20400);
+  let formal = typeof g.flags.tawaran_kerja_formal==="boolean"
+    ? g.flags.tawaran_kerja_formal : jobFormal(title);
+  /* Tawaran tersimpan disahkan ikut kelayakan semasa: jawatan yang
+     melebihi kelayakan (atau tidak dikenali) diganti tawaran baharu
+     ikut kelayakan — formal dan peringkat ikut tawaran baharu. */
+  if (!canHoldJob(title,g.qualification,0)
+      || String(g.flags.tawaran_kerja_peringkat||jobTier(title)||"")!==String(jobTier(title)||"")){
+    const fresh = g.unemployedYears>=2 ? assignAnyJob(g)
+      : assignJob(g.qualification,g.state,g.spm?.category);
+    title=fresh.title; salary=fresh.salary; formal=fresh.formal;
+    g.flags.tawaran_kerja_jawatan=title; g.flags.tawaran_kerja_gaji=salary;
+    g.flags.tawaran_kerja_formal=formal;
+    g.flags.tawaran_kerja_peringkat=jobTier(title)||g.qualification;
+  }
+  const job:Job = {title, salary, yearsExp:0, formal};
+  const bawahLabel = jobAlignmentLabel(title,g.qualification,0)==="Bawah kelayakan"
+    ? ` Ini kerja bawah kelayakan (peringkat ${jobTier(title)}) berbanding kelayakan kau ${g.qualification}.` : "";
+  const formalText = formal ? "kerja formal dengan KWSP"
+    : "kerja tidak formal, tiada KWSP";
+  const formalSub = formal ? "ada KWSP" : "tidak formal · tiada KWSP";
+  /* Peniaga yang memang mencari kerja tetap: terima = bisnes jadi
+     sampingan, tolak = kekal peniaga mencari kerja (bukan gig). */
+  if (isBusinessSeeking(g)) return { id:"tawaran-kerja", category:"Kerja", title:"Ada Tawaran Kerja",
+    text:`Sambil urus perniagaan sendiri dan cari peluang, ada tawaran: ${title}, gaji ${rm(Math.round(salary/12))} sebulan di ${g.state}, ${formalText}.${bawahLabel} Kalau terima, perniagaan kau jadi bisnes sampingan.`,
     choices:[
-      {label:`Terima: ${title}`, sub:`${rm(Math.round(salary/12))}/bulan · ada KWSP`,
+      {label:`Terima: ${title}`, sub:`${rm(Math.round(salary/12))}/bulan · ${formalSub} · bisnes jadi sampingan`,
+       outcome:`Kau dapat kerja sebagai ${title} dengan gaji ${rm(Math.round(salary/12))} sebulan. Perniagaan sendiri kekal jalan sebagai bisnes sampingan.`,
+       eff:{job,studying:null,status:title,flags:{bisnes_cari_kerja:false},stats:{kebahagiaan:5,reputasi:2}}},
+      {label:"Tolak, kekal dengan perniagaan dulu",
+       outcome:"Kau tolak tawaran tu dan kekal urus perniagaan sendiri sambil terus cari kerja tetap yang sesuai.",
+       eff:{financeMode:"cari",status:"Peniaga · Mencari kerja tetap",
+         flags:{bisnes_cari_kerja:true},stats:{kebahagiaan:1}}},
+    ]};
+  return { id:"tawaran-kerja", category:"Kerja", title:"Ada Tawaran Kerja",
+    text:`${firstJobFrameText(g)}Selepas ${g.unemployedYears>=2?"lebih dua tahun":"beberapa lama"} buat kerja sambilan dan cari peluang, ada tawaran: ${title}, gaji ${rm(Math.round(salary/12))} sebulan di ${g.state}, ${formalText}.${bawahLabel}`,
+    choices:[
+      {label:`Terima: ${title}`, sub:`${rm(Math.round(salary/12))}/bulan · ${formalSub}`,
        outcome:`Kau dapat kerja sebagai ${title} dengan gaji ${rm(Math.round(salary/12))} sebulan. Akhirnya ada pendapatan tetap.`,
        eff:{job,studying:null,status:title,stats:{kebahagiaan:5,reputasi:2}}},
       {label:"Tolak, kekal kerja sambilan dulu",
@@ -7721,7 +8939,9 @@ function applyEffects(g:Game, eff:Effects) {
   if (eff.arcStage) g.arcStage = eff.arcStage;
   if (eff.status) g.status = eff.status;
   if (eff.job !== undefined) { g.job = eff.job;
-    if (eff.job) { g.lastJob = eff.job.title; g.unemployedYears = 0; if (eff.job.formal) g.everFormal = true; } }
+    if (eff.job) { g.lastJob = eff.job.title; g.unemployedYears = 0; if (eff.job.formal) g.everFormal = true;
+      /* dah ada kerja tetap: bisnes (kalau ada) jadi sampingan */
+      delete g.flags.bisnes_cari_kerja; } }
   if (eff.studying !== undefined) g.studying = eff.studying;
   if (eff.qualification) g.qualification = eff.qualification;
   if (eff.salaryMult && g.job) g.job = {...g.job, salary: Math.round(g.job.salary*eff.salaryMult)};
@@ -7783,6 +9003,9 @@ function applyEffects(g:Game, eff:Effects) {
       pushMemory(sp,"Percintaan",eff.spouse==="kahwin"?"Berkahwin dengan pemain":"Bertunang dengan pemain",3);
       g.spouseId=sp.id;
       if (eff.spouse==="kahwin") g.everMarried=true;
+      if (!g.flags.pasangan_mula_umur) g.flags.pasangan_mula_umur=g.age;
+      if (eff.spouse==="kahwin" && !g.flags.pasangan_kahwin_umur)
+        g.flags.pasangan_kahwin_umur=g.age;
       g.flags.nama_pasangan=sp.name;
       delete g.flags.agama_proses; delete g.flags.agama_keputusan;
     }
@@ -7811,6 +9034,20 @@ function applyEffects(g:Game, eff:Effects) {
 }
 
 function addLog(g:Game, title:string, text:string, kind:TimelineEntry["kind"]) {
+  /* ISU-05: log yang mengandaikan watak sudah bekerja hanya bila
+     game.job benar-benar wujud (pelajar tanpa kerja tidak dapat
+     log rakan sekerja/bos/gaji). Ayat lepas seperti berhenti kerja
+     dibenarkan. */
+  if (!g.job && !/berhenti kerja|hilang kerja|dibuang kerja|interview/i.test(text)
+      && /\b(rakan sekerja|bos kau|tempat kerja kau|perjalanan pergi kerja|pergi kerja|balik kerja|gaji kau|kerja kau sekarang)\b/i.test(text))
+    return;
+  /* ISU-01: sifat rahsia ditanda terbongkar bila teks peristiwa
+     yang berlaku menyebut sifat itu. */
+  for (const trait of TRAITS){
+    if (text.includes(trait) || title.includes(trait)){
+      g.revealedTraits = [...new Set([...(g.revealedTraits||[]), trait])];
+    }
+  }
   g.timeline.unshift({age:g.age, title, text, kind});
 }
 
@@ -8006,6 +9243,10 @@ function ageUpCore(prev:Game):Game {
     debtPaid:0, loanIn:0, assetBuy:0, assetSell:0, cashStart:Math.max(0,g.cash) };
   let finStage = "";
   let finNote = "";
+  /* Untung/rugi perniagaan dikira tepat sekali setahun untuk semua kes
+     (bisnes utama, kerja tetap + bisnes, belajar + bisnes). */
+  let businessProfitYear:number|null = null;
+  let businessCounted = false;
   /* Draft 2.2: kewangan hanya jadi cerita bila peristiwa besar/krisis.
      Ayat rutin gaji/belanja/hutang TIDAK masuk log — panel Aset sahaja. */
   let bigFinanceNote = "";
@@ -8069,6 +9310,19 @@ function ageUpCore(prev:Game):Game {
     const out:Record<string,number> = {};
     for (const k of Object.keys(p)) out[k] = Math.round(total*(p as any)[k]);
     return out;
+  };
+  const countBusinessYear = () => {
+    if (businessCounted) return;
+    businessCounted = true;
+    const boost = Number(g.flags.bisnes_boost||0)>0 ? 1.1 : 1;
+    g.flags.bisnes_boost = 0;
+    const profit = Math.round(rNormal(Math.random,7000,11000)*worldIncomeMult(g)
+      *(0.85+(g.worldState?.economy.businessHealth||50)/330)*boost);
+    businessProfitYear = profit;
+    if (profit>=0) finIncome(profit,"Untung perniagaan");
+    else finSpend({"Perniagaan":-profit});
+    if (profit>=15000) bigFinanceNote = "Perniagaan kau menjadi besar tahun ni — pelanggan makin ramai dan orang mula kenal nama kedai kau. Kau bangga, tapi juga takut nak kekalkan momentum ni.";
+    else if (profit<=-15000) bigFinanceNote = "Perniagaan kau jatuh teruk tahun ni. Ada malam kau duduk dalam kedai yang dah tutup, fikir sama ada nak teruskan atau lepaskan.";
   };
 
   ageNpc(g,g.mother,"mother");
@@ -8228,9 +9482,54 @@ function ageUpCore(prev:Game):Game {
     else if (r.debtAdded>0 && (g.debtFamily||0)>=4500)
       bigFinanceNote = "Tahun ni hidup terasa sempit sampai kena minta tolong keluarga lagi. Kau tak suka rasa bergantung tu, dan benda tu buat kau fikir panjang pasal hala tuju hidup.";
     g.status = g.job.title;
+  } else if (isBusinessPrimary(g)) {
+    /* Perniagaan sendiri ialah pendapatan utama — bukan penganggur/gig.
+       Untung/rugi dikira dahulu, kemudian belanja hidup ditolak
+       daripada pendapatan itu. Tiada pendapatan gig dan tiada tekanan
+       keluarga pasal tiada kerja tetap. Peniaga yang memang mencari
+       kerja tetap (flag eksplisit) kekal cabang bisnes ini — bezanya
+       cuma peluang tawaran kerja tahunan dihidupkan semula di bawah. */
+    const seekingJob = isBusinessSeeking(g);
+    finStage = "bisnes";
+    g.unemployedYears = 0;
+    g.financeMode = seekingJob ? "cari" : "bisnes";
+    g.status = seekingJob ? "Peniaga · Mencari kerja tetap" : "Peniaga · Perniagaan sendiri";
+    g.eventQueue = g.eventQueue.filter(id=>id!=="tekanan-keluarga"
+      && (seekingJob || id!=="tawaran-kerja"));
+    countBusinessYear();
+    const spouseB = g.spouseId ? g.npcs?.find(n=>n.id===g.spouseId) : null;
+    const spouseContribB = spouseContribution(spouseB);
+    if (spouseContribB>0) finIncome(spouseContribB, "Pendapatan pasangan");
+    const withParentsB = !!aliveParent(g) && g.age<=25;
+    const costB = withParentsB ? 12000 : rentCost(g);
+    const familyCostB = (spouseB?.alive&&spouseB.marital==="Berkahwin"?4800:0)
+      + Math.min(dependentChildren(g).length,5)*3300;
+    const partsB = livingParts(costB,{withParents:withParentsB,ownHouse:!!g.flags.ada_rumah});
+    if (familyCostB>0) partsB["Keluarga / anak"] = familyCostB;
+    if (g.flags.ada_kereta) partsB["Transport"] = (partsB["Transport"]||0) + 2400;
+    finSpend(partsB);
+    if (g.ptptn>0) {
+      const paidPtptnB = finDebtPaid(Math.min(g.ptptn,1200));
+      if (paidPtptnB>0) g.ptptn -= paidPtptnB;
+    }
+    const repaidDueB = (g.debtFamily||0)>0 ? Math.min(g.debtFamily, Math.max(0,g.cash-1500), 3600) : 0;
+    const repaidB = finDebtPaid(repaidDueB);
+    if (repaidB>0) g.debtFamily -= repaidB;
+    /* Mod cari kerja tetap: peluang tawaran ikut formula aktif cari
+       sedia ada. Tiada tekanan keluarga untuk peniaga. */
+    if (seekingJob && Math.random()<jobOfferChance(g)
+        && g.pending?.id!=="tawaran-kerja" && !g.eventQueue.includes("tawaran-kerja")) {
+      const offer = assignJob(g.qualification, g.state, g.spm?.category);
+      g.flags.tawaran_kerja_jawatan = offer.title;
+      g.flags.tawaran_kerja_gaji = offer.salary;
+      g.flags.tawaran_kerja_formal = offer.formal;
+      g.flags.tawaran_kerja_peringkat = jobTier(offer.title)||g.qualification;
+      g.eventQueue.push("tawaran-kerja");
+    }
   } else if (g.age>=18) {
-    /* Dewasa tiada kerja tetap: gig lalai + sokongan keluarga terhad +
-       peluang tawaran kerja. Tiada overdraft bank tanpa had. */
+    /* Dewasa tiada kerja tetap dan tiada perniagaan: gig lalai +
+       sokongan keluarga terhad + peluang tawaran kerja. Tiada
+       overdraft bank tanpa had. */
     finStage = "gig";
     g.unemployedYears += 1;
     const withParents = !!aliveParent(g); /* menganggur: balik tinggal dengan keluarga */
@@ -8276,6 +9575,8 @@ function ageUpCore(prev:Game):Game {
       const job = g.unemployedYears>=2 ? assignAnyJob(g) : assignJob(g.qualification, g.state, g.spm?.category);
       g.flags.tawaran_kerja_jawatan = job.title;
       g.flags.tawaran_kerja_gaji = job.salary;
+      g.flags.tawaran_kerja_formal = job.formal;
+      g.flags.tawaran_kerja_peringkat = jobTier(job.title)||g.qualification;
       g.eventQueue.push("tawaran-kerja");
     } else if (g.unemployedYears===3 && aliveParent(g) && !g.flags.tekanan_keluarga) {
       g.flags.tekanan_keluarga = true;
@@ -8288,6 +9589,10 @@ function ageUpCore(prev:Game):Game {
   if (!g.npcs) { g.npcs=[]; g.npcCounters={interactions:0,conflicts:0,moves:0,births:0,deaths:0}; }
   const npcNotes = tickWorldNpcs(g);
   importantNote = npcNotes[0]||"";
+  /* Pasangan hidup dalam cerita tahunan juga, bukan status sahaja:
+     ayat pasangan (bila berlaku tahun ni) ambil tempat nota umum. */
+  const partnerNote = partnerAnnualNote(g);
+  if (partnerNote) importantNote = partnerNote;
   if (!importantNote && g.age>=5 && Math.random()<0.16)
     importantNote = festivalNote(g)||"";
   /* pasangan meninggal / cerai dikesan daripada NPC pasangan */
@@ -8304,15 +9609,11 @@ function ageUpCore(prev:Game):Game {
       && spouseNpc.age>=21 && spouseNpc.age<=42 && livingChildren(g).length<5 && Math.random()<0.34
       && !g.eventQueue.includes("anak") && Number(g.flags.anak_tangguh_tahun||0)<g.age-1)
     g.eventQueue.push("anak");
-  /* bisnes & pelaburan pemain: pulangan tidak dijamin */
-  if (g.flags.ada_bisnes && g.age<ECON.umurPencen){
-    const profit=Math.round(rNormal(Math.random,7000,11000)*worldIncomeMult(g)
-      *(0.85+(g.worldState?.economy.businessHealth||50)/330));
-    if (profit>=0) finIncome(profit,"Untung perniagaan");
-    else finSpend({"Perniagaan":-profit});
-    if (profit>=15000) bigFinanceNote = "Perniagaan kau menjadi besar tahun ni — pelanggan makin ramai dan orang mula kenal nama kedai kau. Kau bangga, tapi juga takut nak kekalkan momentum ni.";
-    else if (profit<=-15000) bigFinanceNote = "Perniagaan kau jatuh teruk tahun ni. Ada malam kau duduk dalam kedai yang dah tutup, fikir sama ada nak teruskan atau lepaskan.";
-  }
+  /* bisnes sampingan (kerja tetap/belajar + bisnes): pulangan tidak
+     dijamin, dikira di sini seperti sebelum ini — dan tidak dikira
+     kali kedua jika bisnes utama sudah dikira dalam cabang kewangan */
+  if (!businessCounted && g.flags.ada_bisnes && g.age<ECON.umurPencen)
+    countBusinessYear();
   if (Number(g.flags.pelaburan||0)>0){
     const gain=Math.round(Number(g.flags.pelaburan)*(Math.random()*0.22-0.07));
     const income=applyInvestmentResult(g,gain); /* rugi kurangkan pokok */
@@ -8354,6 +9655,17 @@ function ageUpCore(prev:Game):Game {
         : aliveParent(g)&&g.age<=25
         ? `Kau bagi duit dapur dan bayar transport sendiri. Belanja ${rm(totalExpenses)} masih terkawal sebab tinggal dengan mak ayah — tahun ni kau simpan ${rm(Math.max(0,cashChange))}.`
         : `Gaji masuk tiap bulan, tapi sewa, makan dan transport makan sebahagian besar. Tahun ni kau simpan ${rm(Math.max(0,cashChange))} selepas belanja ${rm(totalExpenses)}.`;
+    else if (finStage==="bisnes") {
+      const profitB = businessProfitYear||0;
+      const livingB = totalExpenses - (fin.expenses["Perniagaan"]||0);
+      finNote = profitB<0
+        ? `Perniagaan kau rugi ${rm(-profitB)} tahun ni, dan belanja hidup ${rm(livingB)} tetap perlu ditanggung${fin.loanIn>0?`. Hutang dengan keluarga naik ${rm(fin.loanIn)}`:""}.`
+        : fin.loanIn>0
+        ? `Untung perniagaan ${rm(profitB)} tahun ni, tapi belanja hidup ${rm(totalExpenses)} lebih besar — hutang dengan keluarga naik ${rm(fin.loanIn)}.`
+        : cashChange>0
+        ? `Untung perniagaan ${rm(profitB)} tahun ni tampung belanja hidup ${rm(totalExpenses)}, siap simpan ${rm(cashChange)}.`
+        : `Untung perniagaan ${rm(profitB)} tahun ni, belanja hidup ${rm(totalExpenses)} — bakinya kau tampung dari simpanan.`;
+    }
     else if (finStage==="gig")
       finNote = fin.loanIn>0
         ? `Belanja tahun ni (${rm(totalExpenses)}) lebih daripada pendapatan gig. Hutang dengan keluarga naik ${rm(fin.loanIn)}.`
@@ -8380,13 +9692,23 @@ function ageUpCore(prev:Game):Game {
      disimpan — usia tua/penyakit dominan, mati mengejut/kemalangan
      minoriti kecil berkonteks (rider, kerja berisiko, air, banjir) */
   updatePeakNetWorth(g);
-  if (g.stats.kesihatan<=0)
+  /* Plot twist jalan raya dahulu: konteks perjalanan masuk log tahun
+     itu sebelum sebarang popup kematian. Bayi dan kanak-kanak kecil
+     tiada pendedahan jalan langsung. */
+  if (roadTwistYear(g)) return g;
+  if (g.stats.kesihatan<=0){
+    if (g.age<50) addLog(g,`Umur ${g.age}`,
+      "Kesihatan kau merosot teruk tahun ni — badan makin lemah, selera makan hilang, dan orang rapat mula bergilir teman kau ke klinik dan hospital.","peristiwa");
     return finalizePlayerDeath(g,pickIllnessDeathCause(g,Math.random));
+  }
   if (g.age>=103)
     return finalizePlayerDeath(g,{kind:"tenang",short:"Meninggal dengan tenang",
       long:"Meninggal dunia dengan tenang pada usia yang sangat lanjut."});
   const sudden = pickAnnualSuddenDeath(g,Math.random);
-  if (sudden) return finalizePlayerDeath(g,sudden);
+  if (sudden){
+    addLog(g,`Umur ${g.age}`,suddenDeathContext(g,sudden),"peristiwa");
+    return finalizePlayerDeath(g,sudden);
+  }
   if (g.age>60) {
     const risk = Math.pow((g.age-60)/40,2) * (g.stats.kesihatan<40?0.55:0.2);
     if (Math.random()<risk)
@@ -8575,6 +9897,7 @@ function deathShortFromLong(long:string, age:number):string {
   if (/kemalangan motosikal/i.test(c)) return "Kemalangan motosikal";
   if (/kemalangan.*tempat kerja|kemalangan di (kilang|bengkel|ladang|kebun)/i.test(c)) return "Kemalangan tempat kerja";
   if (/kemalangan jalan|dilnggar|dilanggar/i.test(c)) return "Kemalangan jalan raya";
+  if (/kebakaran/i.test(c)) return "Kebakaran";
   if (/lemas|bot.*terbalik/i.test(c)) return "Lemas";
   if (/banjir/i.test(c)) return "Banjir";
   if (/jatuh dari tempat tinggi/i.test(c)) return "Jatuh dari tempat tinggi";
@@ -8707,6 +10030,124 @@ function floodContextOf(g:Game):boolean {
   return !!(w?.floodThisYear
     || (w?.activeEvents||[]).some((e:any)=>e.defId==="banjir"));
 }
+/* ===== Plot twist jalan raya 3.3.0 =====
+   Hanya bila watak memang di jalan tahun itu (kerja penghantar atau
+   pemandu, motor atau kereta sendiri, basikal, bas ke sekolah atau
+   tempat kerja, urusan harian). Hasil berperingkat: nyaris kena,
+   cedera ringan, cedera parah masuk hospital, hilang upaya kekal,
+   dan mati — paling jarang. Konteks perjalanan ditulis dalam log
+   tahun itu dahulu; popup kematian sebut punca spesifik. */
+function roadTwistYear(g:Game):boolean {
+  const w:any=g.worldState;
+  const rain=/hujan|ribut|banjir/i.test(String(w?.weather||""))||floodContextOf(g);
+  const jobTitle=g.retired?null:g.job?.title||null;
+  const exp=roadExposure({age:g.age,jobTitle,
+    hasMotor:!!(g.flags.ada_motor||g.flags.lesen_motor||g.flags.lesen_b||g.flags.lesen_b_penuh),
+    hasCar:!!(g.flags.ada_kereta||g.flags.lesen_kereta||g.flags.lesen_d),
+    studying:!!g.studying,working:!!g.job,business:!!g.flags.ada_bisnes,
+    retired:g.retired,health:g.stats.kesihatan,rain,
+    physicalJob:!!workRiskLevel(jobTitle)});
+  if (!exp) return false;
+  if (Math.random()>=exp.prob) return false;
+  const outcome=roadOutcome(exp,Math.random());
+  const context:Record<string,string>={
+    "rider":"Petang tu kau atas motor buat penghantaran terakhir sebelum balik, jalan penuh orang pulang kerja.",
+    "pemandu":"Hari tu kau memandu untuk kerja dari pagi, perjalanan terakhir kau lalu jalan besar yang sibuk dengan lori.",
+    "motor":"Petang tu kau menunggang motor dalam perjalanan pulang, jalan sesak dengan kereta dan lori orang balik kerja.",
+    "kereta":"Petang tu kau memandu pulang ikut jalan besar, lori beratur di lorong sebelah dan semua orang nak cepat sampai rumah.",
+    "bas-sekolah":"Pagi tu bas sekolah kau lalu jalan besar yang sibuk, budak-budak bising di tempat duduk belakang.",
+    "basikal-jalan":"Petang tu kau kayuh basikal di tepi jalan balik dari padang, kereta dan lori lalu sebelah kau satu-satu.",
+    "bas-kerja":g.studying
+      ? "Pagi tu kau naik bas pergi tempat belajar, jalan sesak dan bas bergerak perlahan-lahan dalam jem."
+      : "Pagi tu kau naik bas pergi kerja, jalan sesak dan bas bergerak perlahan-lahan dalam jem.",
+    "urusan-bisnes":"Hari tu kau keluar uruskan perniagaan, lalu jalan besar yang sibuk dengan lori hantar barang.",
+    "jalan-pagi":"Pagi tu kau jalan kaki keliling kawasan macam biasa, lalu tepi jalan besar masa orang mula keluar kerja.",
+    "jalan-urusan":"Hari tu kau keluar buat urusan dan kena melintas jalan besar yang sibuk dekat kawasan rumah kau.",
+  };
+  const condition=rain
+    ? "Hujan lebat masa tu, jalan licin dan jarak nampak pendek."
+    : workRiskLevel(jobTitle)
+    ? "Kau penat lepas kerja hari tu, mata dah berat sikit."
+    : "Jalan masa tu sibuk dan semua orang nampak nak cepat.";
+  const hazard=/rider|motor|basikal/.test(exp.mode)
+    ? "sebuah lori tukar lorong mengejut betul-betul depan kau"
+    : /kereta|pemandu/.test(exp.mode)
+    ? "sebuah lori dari arah bertentangan masuk lorong kau masa ambil selekoh"
+    : /bas/.test(exp.mode)
+    ? "bas brek mengejut sebab kereta potong masuk depan bas"
+    : "sebuah kereta keluar simpang laju tanpa berhenti";
+  const head=`${context[exp.mode]||context["jalan-urusan"]} ${condition}`;
+  if (outcome==="mati"){
+    const long=/rider|motor/.test(exp.mode)
+      ? `Dia dilanggar lori semasa menunggang motor${rain?" dalam hujan lebat":""} dan tidak sempat diselamatkan.`
+      : exp.mode==="basikal-jalan"
+      ? `Dia dilanggar lori semasa menunggang basikal${rain?" dalam hujan lebat":""} dan tidak sempat diselamatkan.`
+      : /kereta|pemandu/.test(exp.mode)
+      ? `Kemalangan dengan lori semasa dia memandu${rain?" dalam hujan lebat":""} meragut nyawanya tahun ni.`
+      : /bas/.test(exp.mode)
+      ? "Dia terlibat dalam kemalangan bas tahun ni dan tidak sempat diselamatkan."
+      : "Dia dilanggar kereta semasa melintas jalan dan tidak sempat diselamatkan.";
+    addLog(g,`Umur ${g.age}`,
+      `${head} Tiba-tiba ${hazard}. Kemalangan tu berlaku terlalu cepat, dan orang sekeliling hanya sempat tengok ambulans bawa kau pergi.`,"peristiwa");
+    finalizePlayerDeath(g,{kind:"jalan",
+      short:/lori/.test(long)?"Dilanggar lori":"Kemalangan jalan raya",long});
+    return true;
+  }
+  const body:Record<string,string>={
+    nyaris:`Tiba-tiba ${hazard}. Kau sempat elak di saat akhir — jantung berdegup kuat, tangan menggigil, dan kau berhenti tepi jalan lama sebelum sambung perjalanan. Nyaris sangat hari tu.`,
+    ringan:`Tiba-tiba ${hazard} dan kau terjatuh tepi jalan. Di klinik doktor kata luka dan lebam je, tiada patah. Kau balik rumah jalan tempang sikit dan rehat beberapa hari.`,
+    parah:`Tiba-tiba ${hazard} dan kau tak sempat elak. Kau sedar di wad hospital dengan tulang patah dan orang rapat bergilir teman. Beberapa minggu kau di hospital, lepas tu berbulan buat rawatan susulan sebelum boleh bergerak macam biasa.`,
+    upaya:`Tiba-tiba ${hazard} dan kemalangan tu ubah hidup kau. Kau selamat, tapi kecederaan tu kekal — sebelah tangan dan kaki kau tak sekuat dulu, dan kau kena belajar buat benda harian cara baharu. Orang rapat banyak tolong masa mula-mula.`,
+  };
+  if (outcome==="nyaris") applyEffects(g,{stats:{kebahagiaan:-2}});
+  else if (outcome==="ringan") applyEffects(g,{stats:{kesihatan:-4,kebahagiaan:-3}});
+  else if (outcome==="parah"){ applyEffects(g,{stats:{kesihatan:-14,kebahagiaan:-6}});
+    g.flags.pernah_kemalangan_parah=true; }
+  else { applyEffects(g,{stats:{kesihatan:-18,kebahagiaan:-10}});
+    g.flags.hilang_upaya_kekal=true; g.flags.pernah_kemalangan_parah=true; }
+  if (g.stats.kesihatan<6) g.stats.kesihatan=6; /* mati hanya hasil "mati" */
+  addLog(g,`Umur ${g.age}`,`${head} ${body[outcome]}`,"peristiwa");
+  g.flags.twist_tahun=g.age;
+  g.storyBeatHistory=g.storyBeatHistory||[];
+  g.storyBeatHistory.push({age:g.age,cat:"kejadian",
+    templateId:`twist-jalan-${outcome}-${exp.mode}`});
+  g.storyBeatHistory=g.storyBeatHistory.slice(-160);
+  g.recentStoryCategories=[...(g.recentStoryCategories||[]),"kejadian"].slice(-12);
+  return false;
+}
+/* Konteks dalam log sebelum kematian mengejut bukan jalan raya —
+   tiada siapa mati tiba-tiba tanpa sebab yang disebut dahulu. */
+function suddenDeathContext(g:Game,pick:DeathCausePick):string {
+  switch(pick.kind){
+    case "jantung-mengejut":
+      return g.age<40
+        ? "Malam tu kau penat lain macam dan dada rasa sempit masa rehat di rumah. Orang rumah ingat kau cuma letih, tapi muka kau makin pucat."
+        : "Sejak kebelakangan ni kau cepat mengah dan dada kadang-kadang rasa sempit masa buat kerja rumah. Malam tu rasa tu datang lagi, lebih kuat dari biasa.";
+    case "banjir":
+      return "Air banjir naik depan rumah lebih laju dari tahun-tahun lepas dan orang kawasan mula angkat barang ke tempat tinggi. Kau tolong jiran sebelah alihkan barang dia masa air dah paras pinggang.";
+    case "lemas": {
+      const water=waterContextOf(g);
+      return water==="nelayan"
+        ? "Pagi tu kau turun ke laut macam biasa, tapi ombak besar dan angin kuat dari awal lagi."
+        : water==="memancing"
+        ? "Petang tu kau pergi memancing di sungai tempat biasa kau, air nampak tenang masa kau sampai."
+        : water==="berenang"
+        ? "Hari tu kau pergi berenang dengan orang rapat, air sejuk dan kau masuk lebih jauh dari biasa."
+        : "Hari tu kau naik perahu seberang sungai, air bergerak laju lepas hujan malam tadi.";
+    }
+    case "jatuh":
+      return "Malam tu kau bangun pergi bilik air dalam gelap, lantai sejuk dan kaki kau tak sekuat dulu masa berpaut pada dinding.";
+    case "kerja":
+      return `Syif hari tu kau buat kerja ${g.job?.title||"berisiko"} yang memang ada bahayanya, dan semua orang di tempat kerja sibuk kejar masa.`;
+    case "kebakaran":
+      return /Chef|Pembantu Dapur/i.test(g.job?.title||"")
+        ? "Masa dapur tempat kerja tengah sibuk, api dari kuali besar naik mengejut dan asap penuh satu ruang."
+        : "Malam tu kau masak di dapur rumah dan api kecil naik tepi kuali masa kau toleh sekejap.";
+    default:
+      return "Tahun ni badan kau bagi isyarat yang orang rapat pun perasan — cepat penat, selera hilang, dan kau mula kerap ke klinik.";
+  }
+}
+
 /* Risiko tahunan mati mengejut/kemalangan — kecil dan berkonteks.
    Orang muda sihat: serangan jantung sangat jarang. Rider/pemandu
    ada peluang jalan yang munasabah; pejabat tiada risiko kerja berat;
@@ -8715,14 +10156,15 @@ function playerDeathRisks(g:Game):(DeathCausePick&{prob:number})[] {
   const risks:(DeathCausePick&{prob:number})[] = [];
   const health = g.stats.kesihatan;
   const job = g.retired ? "" : String(g.job?.title||"");
-  if (g.age>=7){
-    const roadProb = /rider|penghantar/i.test(job) ? 0.0009
-      : /pemandu/i.test(job) ? 0.0005
-      : (g.flags?.ada_motor||g.flags?.lesen_motor) ? (g.age>=70?0.00015:0.00035)
-      : (g.flags?.ada_kereta||g.flags?.lesen_kereta) ? (g.age>=75?0.00008:0.00018)
-      : g.age<13 ? 0.00002 : 0.000035;
-    risks.push({...roadDeathPick(g),prob:roadProb});
-  }
+  /* Kematian jalan raya BUKAN di sini lagi: ia hanya melalui
+     roadTwistYear, yang menulis konteks perjalanan dalam log dahulu
+     dan berperingkat nyaris kena sampai mati paling jarang. */
+  if (g.age>=18 && (/Chef|Pembantu Dapur/i.test(job)
+      || g.flags?.ada_rumah || tinggalMenyewa(g)))
+    risks.push({kind:"kebakaran",short:"Kebakaran",prob:0.00004,
+      long:/Chef|Pembantu Dapur/i.test(job)
+        ? "Kebakaran di dapur tempat kerjanya merebak terlalu cepat dan dia tidak sempat keluar."
+        : "Kebakaran di dapur rumahnya merebak terlalu cepat dan dia tidak sempat keluar ke tempat selamat."});
   const wr = g.retired ? null : workRiskLevel(job);
   if (wr && !/rider|penghantar|pemandu/i.test(job))
     risks.push({...workDeathPick(g),prob:wr==="tinggi"?0.00035:0.00006});
@@ -8895,13 +10337,14 @@ function finalWorkLabel(g:Game):string {
   if (g.retired || g.status==="Bersara" || g.status==="Pencen")
     return last ? `Pencen, bekas ${last}` : "Pencen";
   if (g.job) return g.age>=60 ? `${g.job.title} — masih bekerja pada umur ${g.age}` : g.job.title;
+  if (isBusinessPrimary(g)) return displayStatus(g);
   if (g.studying) return `Pelajar ${g.studying.label}`;
   if (g.age<3) return "Bayi";
   if (g.age<7) return "Tadika";
   if (g.age<13) return "Sekolah Rendah";
   if (g.age<=17) return "Sekolah Menengah";
   if (last) return `Bekas ${last}`;
-  return "Kerja sambilan / gig";
+  return moneyWayLabel(g);
 }
 function spouseNpcOf(g:Game):Character|null {
   return (g.npcs||[]).find(n=>n.id===g.spouseId) || null;
@@ -8946,7 +10389,7 @@ function lastMomentText(g:Game):string {
     return `Dia masih bekerja sebagai ${g.job.title} di ${g.state} sampai ke tahun terakhirnya, menjalani rutin yang sama macam bertahun-tahun sebelum ni. ${cause}${tenang}${dekat}`;
   if (g.studying)
     return `Dia masih belajar di ${g.state} dan tengah membina masa depan yang dia rancangkan. ${cause}${dekat}`;
-  return `Hari-harinya di ${g.state} diisi dengan kerja sambilan dan urusan hidup yang biasa-biasa sahaja, macam kebanyakan orang. ${cause}${tenang}${dekat}`;
+  return `Hari-harinya di ${g.state} diisi dengan ${hasActiveGigIncome(g)?"kerja sambilan dan ":""}urusan hidup yang biasa-biasa sahaja, macam kebanyakan orang. ${cause}${tenang}${dekat}`;
 }
 function lifeTitle(g:Game):string {
   const wealth = g.cash + g.kwsp - g.ptptn;
@@ -9006,7 +10449,7 @@ const SCHEDULE_LABELS: Record<string,string> = {
   "pilihan-raya-dunia":"Hari Mengundi",
 };
 
-function eligibilityText(g:Game):string {
+function eligibilityText (g:Game):string {
   if (!g.spm) return "SPM belum diambil — kelayakan semasa: tiada lagi";
   const s = g.spm;
   const layak = [
@@ -10017,6 +11460,7 @@ function migrateSave(raw:any):Game {
   g.focusLabels = asStrArr(g.focusLabels);
   g.activityNotes = asStrArr(g.activityNotes);
   g.personality = asStrArr(g.personality).slice(0,6);
+  g.revealedTraits = asStrArr(g.revealedTraits).filter((t:string)=>(TRAITS as string[]).includes(t));
   g.interests = asStrArr(g.interests).slice(0,6);
   g.job = isObj(g.job) && typeof g.job.title==="string"
     ? {...g.job, salary:Math.max(0,asNum(g.job.salary)), yearsExp:Math.max(0,asNum(g.job.yearsExp)),
@@ -10122,11 +11566,25 @@ function migrateSave(raw:any):Game {
      28) dibetulkan ikut umur semasa atau dibuang sebelum dipapar */
   try { repairFriendIntroSave(g as Game); } catch { /* kawan asal kekal */ }
   try { revalidatePending(g as Game); } catch { /* popup asal kekal */ }
+  try { repairBidangPending(g as Game); } catch { /* popup asal kekal */ }
   /* nilai bersih tertinggi + punca kematian simpanan lama: punca
      munasabah dikekalkan, rekod nilai tertinggi lantai nilai akhir */
   g.peakNetWorth = Number.isFinite(Number(g.peakNetWorth)) ? Number(g.peakNetWorth) : undefined;
   g.deathCauseShort = typeof g.deathCauseShort==="string" ? g.deathCauseShort : "";
   try { normalizeDeathRecord(g as Game); } catch { /* simpanan asal kekal */ }
+  /* Save lama: dah ada perniagaan sendiri tetapi financeMode masih
+     "gig"/"cari"/"rehat" — betulkan terus masa muat, tanpa perlu
+     mula hidup baharu atau beli bisnes semula. Tanpa flag eksplisit
+     bisnes_cari_kerja, financeMode "cari" lama tetap peniaga fokus;
+     dengan flag itu, dia peniaga yang mencari kerja tetap. */
+  if (g.job || !g.flags?.ada_bisnes) delete g.flags.bisnes_cari_kerja;
+  if (isBusinessPrimary(g as Game)){
+    const seeking = isBusinessSeeking(g as Game);
+    g.financeMode=seeking?"cari":"bisnes"; g.unemployedYears=0;
+    g.status=seeking?"Peniaga · Mencari kerja tetap":"Peniaga · Perniagaan sendiri";
+    g.eventQueue=(g.eventQueue as string[])
+      .filter((id:string)=>id!=="tekanan-keluarga"&&(seeking||id!=="tawaran-kerja"));
+  }
   g.version="3.0.1";
   return g as Game;
 }
@@ -10155,6 +11613,106 @@ function savedGameForSave(game:Game):Game {
 
 /* ============================== UI HELPERS (Draft 1.4) ============================== */
 
+/* 3.2.1: kawan rapat hanya wujud pada paparan pemain selepas
+   benar-benar diperkenalkan dalam cerita (popup/beat umur 7–9,
+   atau latar umur 16). Sebelum itu nama/sifatnya spoiler. */
+function friendIntroduced(g:Game):boolean {
+  return !!g.friendMet && g.age>=7;
+}
+/* 3.2.1: label gig hanya bila umur ≥16 DAN memang ada pendapatan
+   gig/sambilan aktif yang direkod; kanak-kanak "Belum bekerja". */
+function hasActiveGigIncome(g:Game):boolean {
+  return Number(g.flags?.gig_terakhir||0)>0
+    || /gig|sambilan/i.test(String(g.lastFinanceSummary?.incomeLabel||""));
+}
+function moneyWayLabel (g:Game):string {
+  if (g.retired) return "Pencen";
+  if (g.job) return `Kerja tetap (${g.job.title})`;
+  if (isBusinessSeeking(g)) return "Perniagaan sendiri · cari kerja tetap";
+  if (isBusinessPrimary(g)) return "Perniagaan sendiri";
+  if (g.age<16) return "Belum bekerja";
+  if (g.age>=16 && g.financeMode==="gig" && hasActiveGigIncome(g))
+    return "Kerja sambilan / gig";
+  if (g.age<18) return "Belum bekerja";
+  if (g.studying) return "Belajar";
+  if (g.financeMode==="cari") return "Cari kerja tetap";
+  if (g.financeMode==="rehat") return "Rehat / jaga keluarga";
+  return "Belum bekerja";
+}
+function enteredWorkforce(g:Game):boolean {
+  return g.age>=18 && (!!g.job || !!g.lastJob || !!g.everFormal
+    || (g.unemployedYears||0)>0 || !g.studying);
+}
+/* ISU-05: kelayakan ikut umur — bayi bukan "Masih bersekolah". */
+function qualificationLabel(g:Game):string {
+  if (g.age<6) return "Belum bersekolah";
+  if (g.age<=16 && !g.spm) return "Masih bersekolah";
+  if (g.qualification) return g.qualification;
+  return g.age<=17 ? "Masih bersekolah" : "—";
+}
+/* ISU-05: status entiti ikut jenis — mesin tidak "mati/bubar",
+   organisasi tidak "mati", haiwan mati/hilang tiada aktiviti hidup. */
+function entityStatusLabel(e:WorldEntity):string {
+  if (ANIMAL_KINDS.includes(e.kind)){
+    if (!e.alive) return "telah mati";
+    if (e.status==="hilang") return "hilang";
+    return "aktif";
+  }
+  if (e.kind==="organization"){
+    if (!e.alive) return /bubar/i.test(e.status||"") ? "dibubarkan" : "ditutup";
+    return "aktif";
+  }
+  if (e.kind==="autonomous"){
+    if (!e.alive) return "ditamatkan";
+    if (e.status==="rosak") return "rosak";
+    if (/nyahaktif/i.test(e.status||"")) return "dinyahaktifkan";
+    return "aktif";
+  }
+  return e.alive ? "aktif" : "tidak diketahui";
+}
+function entityActivityText(e:WorldEntity):string {
+  const status = entityStatusLabel(e);
+  if (status!=="aktif" && status!=="rosak"){
+    if (ANIMAL_KINDS.includes(e.kind))
+      return status==="hilang" ? "Belum dijumpai." : "Tidak lagi beraktiviti.";
+    return "Tidak lagi beroperasi.";
+  }
+  return naturalText(e.lastAction||e.routine);
+}
+/* ISU-01: sifat rahsia hanya terbongkar bila log/peristiwa yang
+   telah berlaku (age <= umur semasa) menyebut sifat itu, atau
+   telah ditanda dalam revealedTraits. */
+function revealedTraitsFor (g:Game):string[] {
+  const seen = new Set<string>(Array.isArray(g.revealedTraits)?g.revealedTraits:[]);
+  for (const e of g.timeline||[]){
+    if (e.age>g.age) continue; /* tiada spoiler masa depan */
+    for (const trait of TRAITS)
+      if ((e.text||"").includes(trait) || (e.title||"").includes(trait)) seen.add(trait);
+  }
+  if (g.pending) for (const trait of TRAITS)
+    if ((g.pending.text||"").includes(trait) || (g.pending.title||"").includes(trait)) seen.add(trait);
+  return [...seen];
+}
+/* ISU-01: flag dalaman tidak render mentah — hanya flag dikenali
+   jadi ayat mesra pemain; flag tidak dikenali/kod dilangkau. */
+function friendlyFlagEntries(g:Game):[string,string][] {
+  const out:[string,string][] = [];
+  for (const [k,v] of Object.entries(g.flags||{})){
+    const label = FLAG_LABELS[k];
+    if (!label || label==="Perkara lain") continue;
+    if (v===false || v===null || v===undefined || v==="") continue;
+    if (v===true){ out.push([label,"Sudah berlaku"]); continue; }
+    const s = String(v).trim();
+    if (!s || /^(popup|ya|tidak|true|false)$/i.test(s)) continue;
+    if (/^[a-z0-9]+(_[a-z0-9]+)+$/i.test(s)) continue; /* kod dalaman */
+    if (/^\d+$/.test(s) && /id|umur|tahun|kiraan|bilangan|tahap/i.test(k)) continue;
+    if (/^\d+$/.test(s) && /duit|pelaburan|hutang|jumlah|bayaran/i.test(label)){
+      out.push([label, rm(Number(s))]); continue;
+    }
+    out.push([label, naturalText(s)]);
+  }
+  return out;
+}
 function avatarEmoji(g:Game):string {
   const f = g.gender==="Perempuan";
   if (g.age<3) return "👶";
@@ -10164,21 +11722,25 @@ function avatarEmoji(g:Game):string {
   if (g.age<60) return f?"👩":"👨";
   return f?"👵":"👴";
 }
-function displayStatus(g:Game):string {
+function displayStatus (g:Game):string {
   if (g.retired) return "Pencen";
   if (g.job) return g.job.title;
+  if (isBusinessSeeking(g)) return "Peniaga · Mencari kerja tetap";
+  if (isBusinessPrimary(g)) return "Peniaga · Perniagaan sendiri";
   if (g.studying) return `Pelajar ${g.studying.label}`;
   if (g.age<3) return "Bayi";
   if (g.age<7) return "Tadika";
   if (g.age<13) return "Sekolah Rendah";
   if (g.age<=17) return "Sekolah Menengah";
-  if (g.age>=18) return "Kerja sambilan / gig";
+  if (g.age>=18) return moneyWayLabel(g);
   return g.status;
 }
 /* Status pendek untuk strip profil — muat satu baris, tidak berulang. */
 function profileStatus(g:Game):string {
   if (g.retired) return `Pencen · ${g.age} tahun`;
   if (g.job) return g.job.title;
+  if (isBusinessSeeking(g)) return "Peniaga · Mencari kerja tetap";
+  if (isBusinessPrimary(g)) return "Peniaga · Perniagaan sendiri";
   if (g.studying) {
     const short:Record<string,string> = {matrikulasi:"Matrikulasi",diploma:"Diploma",stpm:"STPM",
       tvet:"Sijil / TVET",tvet_asas:"TVET Asas",ijazah:"Ijazah",ulang_spm:"Ulang SPM"};
@@ -10193,12 +11755,13 @@ function stageLabel(g:Game):string {
   if (g.age<7) return "Tadika";
   if (g.age<=17) return "Sekolah";
   if (g.studying) return "Belajar";
+  if (isBusinessPrimary(g)) return "Bisnes";
   return "Kerja";
 }
 function moneyLabel(g:Game):string {
   if (g.age<7) return "Baki";
   if (g.age<=17) return "Duit Poket";
-  return "Baki Bank";
+  return "Baki Bank (semasa)";
 }
 function moneyShown(g:Game):number { return g.age<7 ? 0 : Math.max(0,g.cash); }
 function statBarColor(v:number):string {
@@ -10231,19 +11794,469 @@ function eventIcon(cat:string):string {
   return "⭐";
 }
 
+/* ================= SISTEM PASANGAN (3.3.2) =================
+   Pasangan bukan status sahaja: menu interaksi ikut status hubungan
+   (kawan istimewa sekolah / kekasih / tunang / suami / isteri) dan
+   keadaan sebenar dalam simpanan (sakit, kerja jauh, ada anak).
+   Setiap interaksi masuk log dengan nama, tempat/keadaan dan reaksi
+   pasangan; ulang benda sama dalam tahun yang sama kesannya makin
+   kecil sampai pasangan penat. Konflik kecil ada sebab dan pilihan
+   berbaik; putus/cerai hanya dewasa bila kemesraan sangat rendah
+   berterusan. Pasangan juga muncul sendiri dalam log tahunan. */
+type PartnerStatus = "sekolah"|"kekasih"|"tunang"|"kahwin";
+function currentPartner(g:Game):{npc:Character;status:PartnerStatus}|null {
+  const p = partnerOf(g);
+  if (p && g.age>=18 && p.age>=18)
+    return {npc:p, status:p.marital==="Berkahwin"?"kahwin"
+      :p.marital==="Bertunang"?"tunang":"kekasih"};
+  if (g.age<18){
+    const crush=(g.npcs||[]).find(n=>n.relationToPlayer==="Crush"&&n.alive&&!n.left);
+    if (crush) return {npc:crush,status:"sekolah"};
+  }
+  return null;
+}
+function partnerStatusLabel(g:Game, p:Character, status:PartnerStatus):string {
+  if (status==="sekolah") return "Kawan istimewa";
+  if (status==="tunang") return "Tunang";
+  if (status==="kahwin") return p.gender==="Perempuan"?"Isteri":"Suami";
+  return "Kekasih";
+}
+function partnerDuration(g:Game, p:Character):number {
+  const mula=Number(g.flags.pasangan_mula_umur||0);
+  if (mula>0) return Math.max(0,g.age-mula);
+  return p.metAge!==undefined ? Math.max(0,g.age-p.metAge) : 0;
+}
+type PartnerAction=[string,string,number];
+function partnerActionsFor(g:Game):PartnerAction[] {
+  const cur=currentPartner(g);
+  if (!cur || g.pending || g.dead) return [];
+  const {npc:p,status}=cur;
+  const acts:PartnerAction[]=[];
+  const add=(kind:string,label:string,cost=0)=>{ if (cost<=0||g.cash>=cost) acts.push([kind,label,cost]); };
+  if (status==="sekolah"){
+    add("rehat-sekolah","Berbual masa rehat");
+    add("belajar-sekolah","Belajar bersama di perpustakaan");
+    add("kongsi-bekal","Kongsi bekal masa rehat");
+    add("jalan-kawan","Jalan-jalan taman dengan kawan-kawan");
+    return acts;
+  }
+  const sick=p.kesihatan<55, far=p.state!==g.state;
+  const kids=livingChildren(g);
+  if (far){
+    add("video-call","Video call lama-lama");
+    add("rancang-jumpa","Rancang masa nak jumpa");
+    add("hantar-barang","Hantar barang kegemaran dia RM60",60);
+  } else if (sick){
+    add("jaga-sakit",`Jaga ${firstNameOf(p.name)} yang kurang sihat`);
+    add("berbual","Teman dia rehat dan berbual perlahan");
+    add("masak","Masakkan bubur untuk dia");
+  } else {
+    add("berbual",status==="kahwin"?"Berbual lama sebelum tidur":"Berbual lama-lama");
+    if (status==="kekasih"){
+      add("jalan","Jalan-jalan di taman");
+      add("keluar-makan","Keluar makan berdua RM40",40);
+      add("hadiah","Bagi hadiah kecil RM50",50);
+      if (p.closeness>=60)
+        add("kenalkan",aliveParent(g)?"Kenalkan pada keluarga":"Kenalkan pada kawan rapat");
+      if (g.age>=21&&(partnerDuration(g,p)>=1||p.closeness>=70))
+        add("masa-depan","Bincang masa depan korang");
+    } else if (status==="tunang"){
+      add("rancang-majlis","Rancang majlis korang");
+      add("tempat-tinggal","Bincang tempat tinggal nanti");
+      add("jumpa-keluarga","Jumpa keluarga dua-dua pihak");
+      add("simpanan","Bincang simpanan bersama");
+      add("keluar-makan","Keluar makan berdua RM40",40);
+    } else {
+      add("masak","Masak dan makan bersama");
+      add("kerja-rumah","Tolong kerja rumah sama-sama");
+      add("jalan","Jalan petang berdua");
+      add("keluar-berdua","Keluar berdua RM60",60);
+      add("bincang-keluarga",kids.length?"Bincang hal keluarga dan anak":"Bincang tempat tinggal dan kerja");
+      add("ulang-tahun","Sambut ulang tahun perkahwinan");
+    }
+  }
+  if (kids.length && !far){
+    add("gilir-anak","Gilir-gilir jaga anak");
+    add("hal-anak",kids.some(k=>k.age>=7)?"Bincang sekolah anak":"Bincang rutin dan kesihatan anak");
+    if (!sick) add("masa-berdua","Cari masa berdua bila anak tidur");
+  }
+  return acts;
+}
+const PARTNER_TEXTS:Record<string,string[]> = {
+  "berbual":[
+    "Malam ni kau dan {nama} berbual lama di ruang tamu pasal {minat} dan benda kecil yang berlaku minggu ni. {nama} gelak masa cerita bahagian yang paling tak masuk akal.",
+    "Kau duduk sebelah {nama} sambil minum air panas dan tanya hari dia macam mana sebenarnya. Dia mula-mula kata okay, lepas tu cerita juga benda yang dia pendam.",
+    "Borak korang malam ni melompat dari cerita lama ke rancangan hujung minggu. {nama} sandar bahu kau sambil dengar kau cerita.",
+    "Kau dan {nama} borak dalam kereta masa balik, radio perlahan je. Dia kata borak macam ni yang dia rindu bila hari sibuk."],
+  "jalan":[
+    "Petang ni kau dan {nama} jalan keliling taman dekat rumah. Dia berhenti tengok kucing orang, kau tunggu sambil senyum.",
+    "Korang jalan-jalan di pasar malam tanpa beli apa-apa sangat — kongsi keropok, tengok gerai, dan {nama} pegang lengan kau masa lalu tempat sesak.",
+    "Kau ajak {nama} jalan tepi tasik masa matahari nak turun. Dia ambil gambar langit, lepas tu gambar korang berdua yang senget sikit.",
+    "Jalan petang dengan {nama} jadi sesi cerita pasal jiran dan pokok-pokok tepi jalan. Benda biasa, tapi kepala rasa ringan."],
+  "keluar-makan":[
+    "Kau bawa {nama} makan di kedai kegemaran dia. Dia order benda sama macam selalu dan tetap curi lauk dari pinggan kau.",
+    "Makan berdua malam ni di kedai mamak — teh tarik, roti canai, dan borak pasal {minat} sampai kedai mula kemas kerusi.",
+    "Kau dan {nama} cuba kedai baharu dekat kawasan rumah. Makanan dia sederhana, tapi {nama} kata keluar berdua tu yang sedap.",
+    "{nama} pilih tempat makan kali ni dan bangga betul bila kau kata sedap. Dia siap simpan nama kedai tu dalam telefon."],
+  "hadiah":[
+    "Kau bagi {nama} hadiah kecil yang kau nampak masa lalu kedai — bukan mahal, tapi memang kena dengan minat dia. Muka dia terkejut dulu, lepas tu senyum lama.",
+    "Hadiah kecil untuk {nama} hari ni kau bungkus sendiri, senget sikit. Dia gelak tengok bungkus tu sebelum buka isi dia.",
+    "Kau hulur {nama} benda kecil kegemaran dia tanpa sebab apa-apa. Dia tanya 'sempena apa ni?' dan kau jawab 'saja'.",
+    "{nama} simpan hadiah kecil kau atas meja dia. Tiap kali lalu, kau nampak benda tu dan rasa berbaloi."],
+  "kenalkan":[
+    "Kau kenalkan {nama} pada keluarga masa makan sama-sama. Mula-mula semua sopan, lepas tu {nama} kena soal pasal {minat} sampai dia gelak sendiri.",
+    "{nama} jumpa kawan rapat kau hari ni dan cepat betul masuk kepala. Balik tu dia kata kawan kau sama perangai dengan kau.",
+    "Majlis kecil keluarga jadi tempat {nama} kenal saudara-mara kau. Dia tolong angkat pinggan tanpa disuruh — orang rumah perasan benda tu.",
+    "Kau bawa {nama} lepak dengan kawan-kawan. Dia yang mula-mula senyap, hujung malam dia yang paling banyak cerita."],
+  "masa-depan":[
+    "Kau dan {nama} bincang masa depan betul-betul malam ni — kerja, tempat tinggal, dan apa yang korang nak capai dulu. Tak semua ada jawapan, tapi arahnya makin jelas.",
+    "Borak masa depan dengan {nama} kali ni lebih tenang. Dia cakap apa yang dia takut, kau cakap apa yang kau risau, korang susun satu-satu.",
+    "Korang bincang bila nak langkah seterusnya dan apa yang kena sedia dulu. {nama} tulis senarai kecil dalam telefon dia.",
+    "Masa jalan balik kau tanya {nama} dia nampak hidup korang macam mana lima tahun lagi. Jawapan dia buat kau senyum sepanjang jalan."],
+  "rancang-majlis":[
+    "Kau dan {nama} duduk semak senarai majlis — tetamu, makanan, dan bajet. Dia potong benda yang tak perlu tanpa kau suruh pun.",
+    "Rancang majlis dengan {nama} hari ni sampai ke soal warna dan lagu. Korang gelak sebab benda kecil pun boleh jadi perbincangan besar.",
+    "{nama} tunjuk gambar majlis yang dia simpan dalam telefon. Korang pilih yang sederhana dan kena dengan kemampuan korang.",
+    "Korang bincang siapa buat apa untuk majlis nanti. {nama} bagi kau tugas yang dia tahu kau memang boleh buat."],
+  "tempat-tinggal":[
+    "Kau dan {nama} bincang tempat tinggal nanti — dekat kerja siapa, sewa berapa, kawasan mana yang tenang. Dia lukis pelan kasar atas kertas.",
+    "Borak tempat tinggal dengan {nama} kali ni masuk soal dapur dan tempat sidai baju. Benda kecil yang buat rumah rasa rumah.",
+    "Korang tengok senarai rumah sewa sama-sama dan tanda yang masuk akal. {nama} kata yang penting bukan besar, tapi korang selesa.",
+    "{nama} tanya kau sanggup berulang jauh mana untuk kerja. Korang kira masa dan kos sama-sama atas meja makan."],
+  "jumpa-keluarga":[
+    "Kau dan {nama} jumpa keluarga dua-dua pihak minggu ni. Boraknya sopan, makanannya banyak, dan {nama} pandai ambil hati orang tua.",
+    "Di rumah keluarga {nama}, kau kena tambah nasi dua kali sebab mak dia kata kau makan sikit sangat. {nama} gelak tengok kau.",
+    "Jumpa keluarga kali ni lebih santai — korang tolong di dapur dan dengar cerita lama. {nama} bisik kata keluarga kau dah terima dia.",
+    "Korang singgah rumah keluarga bawa buah tangan. Masa nak balik, orang tua pesan jaga satu sama lain elok-elok."],
+  "simpanan":[
+    "Kau dan {nama} buka kira-kira simpanan bersama malam ni. Angka dia belum besar, tapi korang nampak jalan dia sama-sama.",
+    "Bincang simpanan dengan {nama} kali ni masuk soal belanja majlis dan duit kecemasan. Dia lebih disiplin dari kau, kau mengaku je.",
+    "Korang tetapkan jumlah simpan tiap bulan dan siapa pegang apa. {nama} tulis dalam nota dan tampal di peti sejuk.",
+    "{nama} tunjuk simpanan dia yang kau tak tahu pun dia kumpul. Kau rasa tercabar nak simpan lebih kemas lepas ni."],
+  "masak":[
+    "Kau dan {nama} masak sama-sama malam ni — dia potong bawang, kau jaga kuali. Lauknya biasa je, dapurnya bising dengan gelak.",
+    "Masak berdua dengan {nama} hari ni jadi eksperimen resipi baharu. Hasil dia separuh menjadi, korang makan juga sampai licin.",
+    "{nama} masak lauk kegemaran kau dan kau basuh pinggan tanpa disuruh. Dia kata inilah kerjasama yang dia nak.",
+    "Korang masak nasi dan telur goreng je malam ni sebab dua-dua penat. Makan atas lantai ruang tamu, senyap pun selesa."],
+  "kerja-rumah":[
+    "Kau tolong {nama} kemas rumah hujung minggu ni — lipat baju, mop lantai, buang barang lama. Dia kata rumah rasa baharu.",
+    "Kerja rumah korang bahagi sama rata hari ni. {nama} pasang lagu lama masa kemas dan kau ikut nyanyi sumbang-sikit.",
+    "Kau betulkan benda kecil yang lama rosak di rumah sementara {nama} susun dapur. Dia pandang kau macam hero sekejap.",
+    "Kemas stor dengan {nama} jumpa barang lama yang buat korang berhenti kerja dan cerita kenangan dulu."],
+  "keluar-berdua":[
+    "Kau dan {nama} keluar berdua malam ni, tinggalkan urusan rumah sekejap. Dia pakai baju yang kau kata dia nampak cantik/kacak hari tu.",
+    "Keluar berdua dengan {nama} kali ni pergi tengok wayang dan kongsi popcorn. Dia tertidur sekejap atas bahu kau.",
+    "Korang makan di tempat yang korang pergi masa mula-mula kenal dulu. {nama} ingat lagi meja mana korang duduk.",
+    "Malam berdua dengan {nama} tanpa telefon atas meja. Borak korang pasal benda selain bil dan kerja buat dia senyum lain macam."],
+  "bincang-keluarga":[
+    "Kau dan {nama} bincang hal keluarga malam ni — kerja, tempat tinggal, dan rancangan tahun depan. Keputusan korang buat sama-sama, bukan seorang je fikir.",
+    "Borak serius dengan {nama} pasal hala tuju keluarga. Dia dengar habis dulu sebelum bagi pendapat dia.",
+    "Korang semak belanja rumah dan rancangan besar sama-sama. {nama} kata selagi korang bincang, benda berat pun ringan sikit.",
+    "{nama} cerita apa yang dia harap untuk keluarga korang tahun ni. Kau tambah harapan kau, senarai dia jadi senarai korang."],
+  "jaga-sakit":[
+    "{nama} kurang sihat dan kau jaga dia hari ni — air suam, ubat ikut masa, selimut betulkan berkali-kali. Dia kata kau lebih cerewet dari jururawat.",
+    "Kau teman {nama} rehat sebab badan dia tak sedap. Dia tertidur masa kau cerita benda perlahan-lahan.",
+    "Hari ni kau ambil alih semua kerja rumah sebab {nama} sakit. Dia cuba bangun tolong, kau suruh dia duduk balik.",
+    "Kau masakkan bubur dan letak tuala basah atas dahi {nama}. Dia pegang tangan kau sebelum terlena."],
+  "ulang-tahun":[
+    "Ulang tahun perkahwinan korang tahun ni sederhana je — makan sama-sama dan tengok gambar majlis dulu. {nama} kata muka korang masa tu muda betul.",
+    "Kau ingat ulang tahun korang dan {nama} terkejut kau ingat tarikhnya. Dia simpan kek kecil dalam peti sejuk rupanya dari pagi.",
+    "Korang sambut ulang tahun dengan jalan petang dan makan di kedai kegemaran. {nama} kata tahun-tahun dengan kau cepat betul berlalu.",
+    "Malam ulang tahun ni korang cerita benda paling kelakar sejak kahwin. Gelak {nama} sampai keluar air mata."],
+  "gilir-anak":[
+    "Malam ni giliran kau bangun jaga anak, {nama} dapat tidur lena. Pagi esok dia buat sarapan untuk kau tanpa cakap banyak.",
+    "Kau dan {nama} bahagi tugas anak hujung minggu ni — seorang mandikan, seorang sediakan makan. Rumah bising tapi teratur.",
+    "{nama} penat sangat hari ni, jadi kau ambil alih anak sampai dia tertidur atas sofa. Kau selimutkan dia senyap-senyap.",
+    "Gilir jaga anak dengan {nama} jadi masa korang borak perlahan-lahan masa anak dah tidur. Penat, tapi rapat."],
+  "hal-anak":[
+    "Kau dan {nama} bincang hal anak malam ni — sekolah, kesihatan, dan perangai dia yang makin besar. Korang setuju cara yang sama supaya anak tak keliru.",
+    "{nama} cerita apa cikgu kata pasal anak korang. Kau dengar dan korang fikir sama-sama apa nak buat lepas ni.",
+    "Borak pasal anak dengan {nama} masuk soal masa depan dia. Dia kata yang penting anak rasa disayangi dulu.",
+    "Korang semak jadual anak dan siapa hantar siapa ambil. {nama} tulis atas kertas dan tampal di pintu peti sejuk."],
+  "masa-berdua":[
+    "Anak dah tidur dan kau dengan {nama} dapat sejam berdua di ruang tamu. Teh panas, borak perlahan, tak ada siapa panggil.",
+    "Kau dan {nama} curi masa berdua masa anak leka main. Dia sandar kepala atas bahu kau dan kata rindu masa macam ni.",
+    "Malam ni korang tengok cerita lama berdua separuh jalan je — dua-dua tertidur atas sofa. Bangun-bangun {nama} gelak.",
+    "Masa berdua yang pendek dengan {nama} hari ni cukup buat korang ingat korang bukan ibu bapa je, korang pasangan juga."],
+  "video-call":[
+    "Video call dengan {nama} malam ni lama — dia tunjuk bilik dia di {negeri}, kau tunjuk lauk yang kau masak. Jarak tu rasa dekat sikit.",
+    "{nama} video call masa rehat kerja dia. Muka dia penat, tapi bila nampak kau dia senyum dulu sebelum cakap apa-apa.",
+    "Korang video call sambil makan malam masing-masing di tempat berbeza. {nama} kata makan sorang-sorang tak sedap macam makan dengan kau.",
+    "Borak video dengan {nama} sampai telefon panas. Sebelum letak, dia pesan jaga diri dan jangan lupa makan."],
+  "hantar-barang":[
+    "Kau hantar barang kegemaran {nama} ke {negeri} dengan nota kecil dalam kotak. Dia telefon masa buka kotak tu, suara dia sebak sikit.",
+    "Parcel untuk {nama} sampai hari ni — makanan kering dan benda kecil yang dia rindu. Dia hantar gambar dia pegang kotak tu.",
+    "Kau poskan barang untuk {nama} dan dia kata nota tulisan tangan kau dia simpan dalam dompet.",
+    "{nama} terima kiriman kau dan terus video call tunjuk dia makan benda yang kau hantar."],
+  "rancang-jumpa":[
+    "Kau dan {nama} rancang bila nak jumpa — cuti, tiket, dan siapa balik siapa. Tarikh tu korang tanda sama-sama dalam kalendar.",
+    "Borak rancang jumpa dengan {nama} buat minggu ni rasa ada benda ditunggu. Dia dah fikir nak makan apa bila jumpa nanti.",
+    "Korang kira kos perjalanan dan masa cuti sama-sama. {nama} kata jauh mana pun, jumpa tetap kena jumpa.",
+    "{nama} hantar senarai benda dia nak buat bila korang jumpa. Senarai dia panjang, kau tambah dua lagi."],
+  "rehat-sekolah":[
+    "Masa rehat kau berbual dengan {nama} tepi kantin pasal kelas dan {minat}. Kawan-kawan menyakat dari jauh, korang buat tak tahu je.",
+    "{nama} duduk sebelah kau masa rehat dan cerita pasal cikgu kelas dia. Kau dengar sambil kongsi keropok.",
+    "Borak rehat dengan {nama} hari ni pasal peperiksaan dan rancangan cuti sekolah. Dia kata belajar dengan kau senang faham.",
+    "Kau dan {nama} berbual di perpustakaan masa rehat, suara perlahan. Pustakawan pandang, korang gelak senyap-senyap."],
+  "belajar-sekolah":[
+    "Kau belajar bersama {nama} di perpustakaan petang ni. Dia ajar kau bahagian yang kau sangkut, kau ajar dia bahagian lain.",
+    "Study group kecil dengan {nama} separuh belajar separuh gelak. Nota dia kemas betul, kau pinjam salin.",
+    "{nama} tanya soalan latihan dan korang bincang sampai faham. Cikgu lalu dan kata bagus korang rajin.",
+    "Belajar dengan {nama} buat subjek yang kau tak suka jadi kurang bosan. Dia bagi kau penanda buku dia."],
+  "kongsi-bekal":[
+    "Masa rehat kau kongsi bekal dengan {nama}. Dia tukar kuih dia dengan lauk kau dan kata pertukaran ni berbaloi.",
+    "{nama} hulur separuh sandwic dia sebab bekal kau sikit hari ni. Kau janji esok giliran kau pula.",
+    "Korang makan bekal sama-sama bawah pokok tepi padang. {nama} cerita pasal adik-beradik dia masa makan.",
+    "Bekal {nama} hari ni sedap dan dia bagi kau rasa dulu sebelum makan sendiri. Kawan sebelah buat muka menyakat."],
+  "jalan-kawan":[
+    "Kau, {nama} dan kawan-kawan jalan-jalan taman petang ni lepas sekolah. Korang main buaian dan beli aiskrim kongsi-kongsi.",
+    "Jalan-jalan dengan {nama} dan geng sekolah ke pasar malam. Dia pilih gerai air balang paling sedap untuk semua orang.",
+    "Petang ni korang lepak padang dengan kawan-kawan, {nama} jadi penjaga gol sukarela. Semua orang gelak bila bola masuk.",
+    "Kau dan {nama} ikut kawan-kawan pergi perpustakaan awam hujung minggu. Dia tunjuk buku kegemaran dia pada kau."],
+};
+const PARTNER_REACTIONS=[
+  "Dia nampak lega dan makin selesa dengan kau.",
+  "Senyum dia lepas tu yang kau ingat sampai malam.",
+  "Dia kata masa macam ni yang buat dia rasa dihargai.",
+  "Balik tu dia mesej kata terima kasih untuk hari ni.",
+  "Korang dua-dua balik dengan hati yang ringan sikit.",
+];
+const PARTNER_BORED=[
+  "Tapi {nama} nampak penat — benda sama berulang-ulang buat dia kurang teruja kali ni.",
+  "{nama} senyum je, tapi kau perasan dia dah bosan dengan benda yang sama. Dia perlukan rehat dan kelainan sikit.",
+  "Kali ni {nama} jawab pendek-pendek. Bukan marah, cuma penat dengan rutin yang sama.",
+];
+function partnerCounts(g:Game):{umur:number;kira:Record<string,number>;jumlah:number} {
+  try{
+    const raw=JSON.parse(String(g.flags.pasangan_interaksi||"{}"));
+    if (raw && raw.umur===g.age && raw.kira) return raw;
+  }catch{ /* kiraan baharu */ }
+  return {umur:g.age,kira:{},jumlah:0};
+}
+const PARTNER_CONFLICTS:Record<string,string> = {
+  mesej:"Salah faham mesej — ayat pendek kau dibaca {nama} dengan nada yang lain, dan dia terasa hati sejak pagi.",
+  cemburu:"{nama} cemburu ringan bila tengok kau mesra sangat berbual dengan orang lain. Dia diam je, tapi muka dia kau kenal.",
+  penat:"Dua-dua penat kerja minggu ni dan ayat kecil jadi besar masa makan malam. {nama} masuk bilik awal, rumah jadi senyap.",
+  duit:"Duit tengah ketat dan borak pasal belanja jadi tegang. {nama} kata dia risau, kau pula rasa ditekan.",
+  keluarga:"Keluarga masuk campur pasal keputusan korang dan {nama} terasa kau tak bela dia depan orang tua.",
+  lupa:"Kau terlupa tarikh yang penting untuk {nama}. Dia kata tak apa, tapi nada dia jelas kecewa.",
+  sekolah:"Salah faham kecil di sekolah — {nama} dengar cerita dari kawan lain dan terasa hati dengan kau.",
+};
+function partnerConflictOf(g:Game):{sebab:string;umur:number}|null {
+  try{
+    const raw=JSON.parse(String(g.flags.pasangan_konflik||"null"));
+    if (raw && PARTNER_CONFLICTS[raw.sebab]) return raw;
+  }catch{ /* tiada konflik */ }
+  return null;
+}
+function startPartnerConflict(g:Game, p:Character, status:PartnerStatus, rng:Rng):string|null {
+  if (partnerConflictOf(g)) return null;
+  const sebabList = status==="sekolah" ? ["sekolah","mesej"]
+    : ["mesej",
+      ...(status!=="kahwin"?["cemburu"]:[]),
+      ...((p.job||g.job)?["penat"]:[]),
+      ...(g.cash<900?["duit"]:[]),
+      ...(aliveParent(g)?["keluarga"]:[]),
+      ...(partnerDuration(g,p)>=1||status==="kahwin"?["lupa"]:[])];
+  const sebab=sebabList[Math.floor(rng()*sebabList.length)];
+  g.flags.pasangan_konflik=JSON.stringify({sebab,umur:g.age});
+  const rel=p.relations.find(r=>r.id==="player"); if (rel) rel.conflicts++;
+  g.npcCounters.conflicts++;
+  return PARTNER_CONFLICTS[sebab].replaceAll("{nama}",firstNameOf(p.name));
+}
+function interactPartner(prev:Game, kind:string):Game {
+  const g=clone(prev); const before=g.cash;
+  const cur=currentPartner(g);
+  if (!cur||g.pending||g.dead) return prev;
+  const action=partnerActionsFor(g).find(a=>a[0]===kind);
+  if (!action) return prev;
+  const {npc:p,status}=cur;
+  const nama=firstNameOf(p.name);
+  g.cash-=action[2];
+  const counts=partnerCounts(g);
+  const repeat=counts.kira[kind]||0;
+  counts.kira[kind]=repeat+1; counts.jumlah++;
+  g.flags.pasangan_interaksi=JSON.stringify(counts);
+  if (!g.flags.pasangan_mula_umur && status!=="sekolah")
+    g.flags.pasangan_mula_umur=g.age-partnerDuration(g,p);
+  /* anti-spam: ulang benda sama / terlalu banyak interaksi setahun
+     kesannya mengecil sampai tiada, pasangan pun penat */
+  let factor=[1,0.5,0.25,0][Math.min(repeat,3)];
+  if (counts.jumlah>6) factor*=0.5;
+  if (counts.jumlah>10) factor=0;
+  const base:Record<string,[number,number,number]> = {
+    "masa-depan":[3,4,1],"simpanan":[2,4,1],"rancang-majlis":[3,3,2],
+    "tempat-tinggal":[3,3,1],"bincang-keluarga":[3,4,1],"hal-anak":[3,3,1],
+    "jaga-sakit":[5,4,1],"kerja-rumah":[4,3,2],"gilir-anak":[4,3,2],
+    "kenalkan":[4,3,2],"jumpa-keluarga":[4,3,2],"ulang-tahun":[5,3,4],
+  };
+  const [close0,trust0,happy0]=base[kind]||[4,2,3];
+  const closeGain=Math.round(close0*factor), trustGain=Math.round(trust0*factor);
+  p.closeness=clamp(p.closeness+closeGain);
+  p.trust=clamp(p.trust+trustGain);
+  p.bahagia=clamp(p.bahagia+Math.round(3*factor));
+  g.stats.kebahagiaan=clamp(g.stats.kebahagiaan+Math.round(happy0*factor));
+  const rel=p.relations.find(r=>r.id==="player")
+    || (p.relations.push({id:"player",kind:"Pasangan",trust:p.trust,closeness:p.closeness,status:p.marital,conflicts:0,history:[]}),
+        p.relations[p.relations.length-1]);
+  rel.trust=p.trust; rel.closeness=p.closeness;
+  const variants=PARTNER_TEXTS[kind]||PARTNER_TEXTS.berbual;
+  const seedOff=Math.abs([...p.id].reduce((s,c)=>s+c.charCodeAt(0),0))%variants.length;
+  let text=variants[(repeat+seedOff)%variants.length]
+    .replaceAll("{nama}",nama)
+    .replaceAll("{minat}",lowFirst(p.interests?.[0]||"hobi dia"))
+    .replaceAll("{negeri}",p.state);
+  text+=" "+(factor===0
+    ? PARTNER_BORED[repeat%PARTNER_BORED.length].replaceAll("{nama}",nama)
+    : PARTNER_REACTIONS[(repeat+kind.length)%PARTNER_REACTIONS.length]);
+  pushMemory(p,"Interaksi Pemain",`Masa bersama pemain: ${action[1].replace(/ RM[\d,]+$/,"").toLowerCase()}`,2);
+  g.npcCounters.interactions++;
+  addLog(g,`Pasangan: ${nama}`,text,"peristiwa");
+  g.flags.pasangan_log_terakhir=text;
+  recordTx(g,`Interaksi pasangan: ${action[1]}`,g.cash-before);
+  /* konflik kecil kadang-kadang timbul, lebih mudah bila spam/penat */
+  const rng=mulberry32(((g.rngState||g.seed||1)^0x9a51^(g.age*131)^(counts.jumlah*17))>>>0);
+  const conflictChance=0.07+(repeat>=2?0.16:0)+(p.trust<45?0.08:0)
+    +(status!=="sekolah"&&g.cash<500?0.05:0);
+  if (rng()<conflictChance){
+    const scene=startPartnerConflict(g,p,status,rng);
+    if (scene){
+      addLog(g,`Pasangan: ${nama}`,scene+" Korang belum borak pasal benda ni lagi.","peristiwa");
+      g.flags.pasangan_log_terakhir=scene;
+    }
+  }
+  return g;
+}
+function resolvePartnerConflict(prev:Game, choice:string):Game {
+  const g=clone(prev);
+  const cur=currentPartner(g); const conflict=partnerConflictOf(g);
+  if (!cur||!conflict||g.pending||g.dead) return prev;
+  const {npc:p}=cur; const nama=firstNameOf(p.name);
+  const sebab=conflict.sebab;
+  let close=0,trust=0,happy=0,text="";
+  if (choice==="minta-maaf"){
+    close=sebab==="lupa"?5:3; trust=3; happy=1;
+    text=`Kau minta maaf pada ${nama} tanpa bagi alasan panjang. Dia diam sekejap, lepas tu kata dia cuma nak kau faham kenapa dia terasa. Suasana rumah lembut balik malam tu.`;
+  } else if (choice==="bincang"){
+    close=4; trust=4; happy=1;
+    text=`Kau duduk bincang baik-baik dengan ${nama} pasal benda yang jadi. Rupanya dua-dua pihak penat dan salah faham sikit-sikit. Korang setuju cara nak elak benda sama berulang.`;
+  } else if (choice==="bagi-ruang"){
+    close=(sebab==="penat"||sebab==="cemburu")?3:1; trust=2; happy=0;
+    text=`Kau bagi ${nama} ruang malam ni dan tak paksa borak. Esoknya dia yang mula tegur kau dulu masa sarapan — ruang tu memang yang dia perlukan.`;
+  } else if (choice==="buat-tak-tahu"){
+    close=-5; trust=-4; happy=-2;
+    text=`Kau buat tidak tahu dan harap benda tu hilang sendiri. ${nama} pun diam, tapi diam dia lain macam — benda kecil tu jadi jarak yang kau boleh rasa.`;
+  } else return prev;
+  p.closeness=clamp(p.closeness+close); p.trust=clamp(p.trust+trust);
+  p.bahagia=clamp(p.bahagia+(close>0?3:-3));
+  g.stats.kebahagiaan=clamp(g.stats.kebahagiaan+happy);
+  const rel=p.relations.find(r=>r.id==="player");
+  if (rel){ rel.trust=p.trust; rel.closeness=p.closeness;
+    if (choice!=="buat-tak-tahu") rel.conflicts=0; }
+  delete g.flags.pasangan_konflik;
+  pushMemory(p,"Memori",choice==="buat-tak-tahu"
+    ?"Konflik kecil dibiarkan pemain":"Konflik kecil selesai cara baik",2);
+  addLog(g,`Pasangan: ${nama}`,text,"peristiwa");
+  g.flags.pasangan_log_terakhir=text;
+  return g;
+}
+/* Ayat pasangan dalam log tahunan: kadang-kadang, bukan tiap tahun,
+   dan tidak ayat yang sama berulang. Pulangkan "" bila tiada. */
+function partnerAnnualNote(g:Game):string {
+  const cur=currentPartner(g);
+  if (!cur) return "";
+  const {npc:p,status}=cur; const nama=firstNameOf(p.name);
+  const rng=mulberry32(((g.rngState||g.seed||1)^0x51a9^(g.age*977))>>>0);
+  /* kemesraan sangat rendah berterusan (dewasa sahaja) barulah
+     hubungan tamat — bukan rawak tiba-tiba */
+  if (status!=="sekolah"){
+    const rendah=p.closeness<25 ? Number(g.flags.pasangan_rendah_tahun||0)+1 : 0;
+    g.flags.pasangan_rendah_tahun=rendah;
+    if (rendah>=2 && p.closeness<20){
+      const wasMarried=status==="kahwin";
+      p.marital=wasMarried?"Bercerai":"Bujang"; p.spouseId=null;
+      p.relationToPlayer="Bekas pasangan";
+      const rel=p.relations.find(r=>r.id==="player");
+      if (rel) rel.status=wasMarried?"Bercerai":"Putus";
+      if (g.spouseId===p.id) g.spouseId=null;
+      delete g.flags.calon_pasangan_id; delete g.flags.nama_pasangan;
+      delete g.flags.pasangan_konflik; delete g.flags.pasangan_rendah_tahun;
+      delete g.flags.pasangan_mula_umur; delete g.flags.pasangan_kahwin_umur;
+      pushMemory(p,"Memori","Hubungan tamat selepas lama renggang",3);
+      return wasMarried
+        ? `Selepas lama renggang dan berkali-kali cuba baiki, kau dan ${nama} akhirnya berpisah secara rasmi tahun ni. Tiada gaduh besar — cuma dua orang yang dah tak sehaluan, dan rumah terasa sunyi lain macam.`
+        : `Hubungan kau dengan ${nama} akhirnya tamat tahun ni selepas lama renggang. Korang berpisah baik-baik, walaupun dada tetap rasa berat beberapa minggu.`;
+    }
+  }
+  if (!partnerConflictOf(g)){
+    const conflictChance=(p.trust<45||p.closeness<45)?0.24:0.14;
+    if (rng()<conflictChance){
+      const scene=startPartnerConflict(g,p,status,rng);
+      if (scene) return scene+" Korang belum borak pasal benda ni lagi.";
+    }
+  }
+  const lastNoteAge=Number(g.flags.pasangan_nota_umur||0);
+  if (rng()>(lastNoteAge===g.age-1?0.35:0.6)) return "";
+  const kids=livingChildren(g);
+  const pool:[string,string,number,number][]=[];
+  if (status==="sekolah"){
+    pool.push(
+      ["hari-jadi",`Hari jadi ${nama} tahun ni kawan-kawan buat kejutan kecil masa rehat. Kau bagi kad yang kau lukis sendiri, dia simpan dalam buku latihan dia.`,2,2],
+      ["mesej",`${nama} mesej kau pasal kerja rumah dan borak korang sambung sampai pasal lagu kegemaran masing-masing. Telefon kena letak masa makan, tapi senyum tu tak hilang.`,2,2],
+      ["perpustakaan",`Kau terserempak ${nama} di perpustakaan dan korang belajar sebelah-menyebelah. Tak banyak borak pun, tapi balik tu hati rasa ringan.`,2,1],
+      ["sukan",`${nama} sorak nama kau masa acara sukan sekolah. Kau dengar suara dia antara semua orang dan lari lagi laju sikit.`,2,2]);
+  } else {
+    pool.push(
+      ["hari-jadi",`Hari jadi ${nama} tahun ni kau sambut sederhana — kek kecil dan makan sama-sama. Dia kata dia tak perlukan majlis besar, cukup kau ingat.`,2,2],
+      ["minat",`${nama} cerita pasal ${lowFirst(p.interests?.[0]||"hobi dia")} dengan mata bersinar tahun ni. Kau dengar sampai habis walaupun separuh istilah dia kau tak faham.`,2,1],
+      ["mesej-manis",`Tengah hari yang sibuk, ${nama} mesej gambar makanan dan ayat pendek: 'ingat kau'. Benda kecil tu buat petang kau lain sikit.`,2,2]);
+    if (partnerDuration(g,p)>=1||status==="kahwin")
+      pool.push(["ulang-tahun-hubungan",
+        status==="kahwin"
+          ? `Ulang tahun perkahwinan korang tahun ni ${nama} ingatkan kau pasal hari majlis dulu — siapa menangis, siapa gelak paling kuat. Korang gelak benda yang sama macam tahun lepas, tapi tetap kelakar.`
+          : `Dah ${partnerDuration(g,p)} tahun kau dengan ${nama}. Korang makan di tempat mula-mula jumpa dulu dan dia kata kau masih sama perangai.`,3,2]);
+    if (g.cash<1000||g.stats.kebahagiaan<45||g.stats.kesihatan<50)
+      pool.push(["tolong-susah",`Masa kau tengah susah tahun ni, ${nama} yang perasan dulu. Dia tolong uruskan benda kecil tanpa banyak soal dan duduk sebelah kau sampai kepala kau tenang sikit.`,3,2]);
+    if (p.kesihatan<70)
+      pool.push(["sakit-ringan",`${nama} demam ringan beberapa hari tahun ni. Kau belikan ubat dan masakkan bubur, dia kata layanan kau lebih baik dari klinik.`,2,0]);
+    if (p.job)
+      pool.push(["kerja-dia",`${nama} cerita pasal kerja dia sebagai ${p.job} tahun ni — ada hari dia penat, ada hari dia bangga. Kau dengar dan tanya soalan sampai dia gelak kata kau macam wartawan.`,2,1]);
+    if (p.state!==g.state)
+      pool.push(["jauh",`${nama} masih kerja jauh di ${p.state} tahun ni. Video call korang jadi rutin, dan tiap kali nak letak telefon dua-dua lambat tekan butang tamat.`,2,0]);
+    if (status==="kahwin")
+      pool.push(["rumah-lucu",`Di rumah tahun ni ${nama} sorokkan snek kegemaran dia dari kau, kau jumpa juga. Perang snek korang bersambung — dia kata lepas ni dia sorok tempat lagi susah.`,2,2],
+        ["teh-petang",`Petang-petang kau dan ${nama} minum teh sama-sama tengok orang lalu. Borak sikit-sikit pasal anak, pokok, dan apa nak masak esok.`,2,1]);
+    if (kids.length)
+      pool.push(["anak-sama",`${nama} gelak tengok perangai anak korang yang sebijik macam kau masa kecil. Dia kata sekarang dia faham kenapa orang tua kau selalu geleng kepala dulu.`,2,2]);
+  }
+  const lastId=String(g.flags.pasangan_nota_id||"");
+  const fresh=pool.filter(x=>x[0]!==lastId);
+  const chosen=(fresh.length?fresh:pool)[Math.floor(rng()*(fresh.length?fresh:pool).length)];
+  g.flags.pasangan_nota_id=chosen[0]; g.flags.pasangan_nota_umur=g.age;
+  p.closeness=clamp(p.closeness+chosen[2]);
+  g.stats.kebahagiaan=clamp(g.stats.kebahagiaan+chosen[3]);
+  const rel=p.relations.find(r=>r.id==="player");
+  if (rel) rel.closeness=p.closeness;
+  return chosen[1];
+}
+
 /* Tindakan yang layak sahaja ditunjuk — tiada pilihan lock dalam UI. */
 function npcActionsFor(g:Game, npc:Character):[string,string][] {
   if (!npcActive(npc) || g.pending || g.dead) return [];
   const rel=npc.relations.find(r=>r.id==="player");
   const family=FAMILY_RELATIONS.includes(npc.relationToPlayer);
   const giftCost=g.age<18?10:50;
+  /* pasangan/kawan istimewa ada menu sendiri di atas panel — tindakan
+     umum yang sama tidak ditunjuk dua kali (elak farm kemesraan) */
+  const isPartner=g.spouseId===npc.id||npc.relationToPlayer==="Crush"
+    ||npc.relationToPlayer==="Pasangan";
   const acts:[string,string,boolean][]=[
     ["main","Main Bersama",g.age<=12&&(npc.age<=14||family)],
-    ["berbual","Berbual",g.age>=3],
-    ["belajar","Belajar Bersama",(g.age>=7&&g.age<=17)||!!g.studying],
-    ["lepak","Lepak",g.age>=13&&npc.age>=13],
-    ["aktiviti","Aktiviti Bersama",g.age>12&&npc.age>12],
-    ["hadiah",`Bagi Hadiah Kecil RM${giftCost}`,g.age>=7&&g.cash>=giftCost],
+    ["berbual","Berbual",g.age>=3&&!isPartner],
+    ["belajar","Belajar Bersama",((g.age>=7&&g.age<=17)||!!g.studying)&&!isPartner],
+    ["lepak","Lepak",g.age>=13&&npc.age>=13&&!isPartner],
+    ["aktiviti","Aktiviti Bersama",g.age>12&&npc.age>12&&!isPartner],
+    ["hadiah",`Bagi Hadiah Kecil RM${giftCost}`,g.age>=7&&g.cash>=giftCost&&!isPartner],
     ["bantu","Bantu",g.age>=10],
     ["bergaduh","Bergaduh",g.age>=7&&!["Cikgu","Pensyarah","Bos","Datuk/Nenek"].includes(npc.relationToPlayer)],
     ["berdamai","Berdamai",(rel?.conflicts||0)>0||npc.trust<45],
@@ -10365,16 +12378,86 @@ function careerAction(prev:Game, kind:string):Game {
     else { g.stats.kebahagiaan=clamp(g.stats.kebahagiaan-2);
       text="Permohonan naik pangkat belum berjaya tahun ini. Bos kata cuba lagi lepas projek besar."; }
   } else if (kind==="tukar"&&g.job){
-    const nj=assignJob(g.qualification,g.state,g.spm?.category);
-    nj.salary=Math.max(nj.salary,Math.round(g.job.salary*1.05));
-    text=`Kau tukar kerja: ${g.job.title} → ${nj.title}. Tempat baharu, muka baharu, dan rasa mula semula yang mendebarkan.`;
+    const nj=assignJobWithExperience(g);
+    /* gaji baharu di-clamp dalam julat peringkat kerja baharu ×
+       faktor pengalaman — bukan max tanpa had */
+    const [,tierHi]=jobTierSalaryRange(nj.title,g.state,g.qualification,g.spm?.category);
+    const cap=Math.round(tierHi*12*(1+Math.min(0.5,(g.job.yearsExp||0)*0.02)));
+    nj.salary=Math.min(cap,Math.max(nj.salary,Math.min(Math.round(g.job.salary*1.05),cap)));
+    const label=jobAlignmentLabel(nj.title,g.qualification,nj.yearsExp);
+    text=`Kau tukar kerja: ${g.job.title} → ${nj.title}${label?` (${label.toLowerCase()})`:""}. Tempat baharu, muka baharu, dan rasa mula semula yang mendebarkan.`;
     g.job=nj; g.lastJob=nj.title; g.status=nj.title; if(nj.formal)g.everFormal=true;
   } else if (kind==="berhenti"&&g.job){
-    text=`Kau berhenti kerja sebagai ${g.job.title}. Lepas ni pendapatan gig dan cari kerja baharu.`;
-    g.job=null; g.status="Kerja sambilan / gig"; g.financeMode="gig";
-  } else if (kind==="bisnes"&&!g.flags.ada_bisnes&&g.cash>=ECON.modalBisnes){
+    if (g.flags.ada_bisnes){
+      text=`Kau berhenti kerja sebagai ${g.job.title}. Lepas ni perniagaan sendiri jadi pendapatan utama kau.`;
+      g.lastJob=g.job.title; g.job=null;
+      g.status="Peniaga · Perniagaan sendiri"; g.financeMode="bisnes";
+      g.unemployedYears=0; delete g.flags.bisnes_cari_kerja;
+      g.eventQueue=g.eventQueue.filter(id=>id!=="tawaran-kerja"&&id!=="tekanan-keluarga");
+    } else {
+      text=`Kau berhenti kerja sebagai ${g.job.title}. Lepas ni pendapatan gig dan cari kerja baharu.`;
+      g.job=null; g.status="Kerja sambilan / gig"; g.financeMode="gig";
+    }
+  } else if (kind==="bisnes-sampingan"&&g.job&&!g.flags.ada_bisnes&&g.cash>=ECON.modalBisnes){
+    /* Modal pilihan masa mula bisnes: kekal kerja tetap, bisnes di sebelah. */
     g.cash-=ECON.modalBisnes; g.flags.ada_bisnes=true;
+    delete g.flags.bisnes_cari_kerja;
+    g.status=g.job.title;
+    text=`Kau mulakan perniagaan kecil sendiri sebagai bisnes sampingan — kerja tetap sebagai ${g.job.title} kekal jadi pendapatan utama. Bila-bila masa kau boleh fokus sepenuh masa pada perniagaan dari panel Kerja/Bisnes.`;
+  } else if (kind==="bisnes-fokus"&&g.job&&!g.flags.ada_bisnes&&g.cash>=ECON.modalBisnes){
+    /* Modal pilihan masa mula bisnes: berhenti kerja, status terus peniaga. */
+    const oldJob=g.job.title;
+    g.cash-=ECON.modalBisnes; g.flags.ada_bisnes=true;
+    g.lastJob=oldJob; g.job=null;
+    g.financeMode="bisnes"; g.status="Peniaga · Perniagaan sendiri";
+    g.unemployedYears=0; delete g.flags.bisnes_cari_kerja;
+    g.eventQueue=g.eventQueue.filter(id=>id!=="tawaran-kerja"&&id!=="tekanan-keluarga");
+    text=`Kau berhenti kerja sebagai ${oldJob} untuk fokus pada perniagaan sendiri. Hari pertama buka kedai, tangan kau menggigil sikit masa susun barang.`;
+  } else if (kind==="bisnes"&&!g.job&&!g.flags.ada_bisnes&&g.cash>=ECON.modalBisnes){
+    g.cash-=ECON.modalBisnes; g.flags.ada_bisnes=true;
+    delete g.flags.bisnes_cari_kerja;
+    if (!g.studying && !g.retired){
+      g.financeMode="bisnes"; g.status="Peniaga · Perniagaan sendiri"; g.unemployedYears=0;
+      g.eventQueue=g.eventQueue.filter(id=>id!=="tawaran-kerja"&&id!=="tekanan-keluarga");
+    }
     text=`Kau mulakan perniagaan kecil sendiri. Hari pertama buka kedai, tangan kau menggigil sikit masa susun barang.`;
+  } else if (kind==="fokus-bisnes-penuh"&&g.job&&g.flags.ada_bisnes&&!g.retired){
+    /* Bisnes sampingan jadi utama — tiada potongan modal kedua. */
+    const oldJob=g.job.title;
+    g.lastJob=oldJob; g.job=null;
+    g.financeMode="bisnes"; g.status="Peniaga · Perniagaan sendiri";
+    g.unemployedYears=0; delete g.flags.bisnes_cari_kerja;
+    g.eventQueue=g.eventQueue.filter(id=>id!=="tawaran-kerja"&&id!=="tekanan-keluarga");
+    text=`Kau buat keputusan besar: berhenti kerja sebagai ${oldJob} dan fokus sepenuh masa pada perniagaan sendiri. Kedai yang dulu sampingan sekarang jadi hidup kau.`;
+  } else if (kind==="bisnes-cari-kerja"&&isBusinessFocused(g)){
+    g.flags.bisnes_cari_kerja=true;
+    g.financeMode="cari"; g.status="Peniaga · Mencari kerja tetap";
+    g.unemployedYears=0;
+    text="Kau mula cari kerja tetap semula sambil kekalkan perniagaan sendiri. Bisnes tetap jalan, cuma kau nak pendapatan tetap di sebelahnya.";
+  } else if (kind==="bisnes-fokus-semula"&&isBusinessSeeking(g)){
+    delete g.flags.bisnes_cari_kerja;
+    g.financeMode="bisnes"; g.status="Peniaga · Perniagaan sendiri";
+    g.unemployedYears=0;
+    g.eventQueue=g.eventQueue.filter(id=>id!=="tawaran-kerja"&&id!=="tekanan-keluarga");
+    text="Kau berhenti cari kerja tetap dan fokus semula pada perniagaan sendiri sepenuh masa.";
+  } else if (kind==="tutup-bisnes"&&g.age>=18&&g.flags.ada_bisnes){
+    g.flags.ada_bisnes=false;
+    delete g.flags.bisnes_cari_kerja;
+    delete g.flags.bisnes_boost;
+    g.cash+=2500;
+    if (g.job){
+      g.status=g.job.title;
+      text=`Kau tutup perniagaan sendiri dan jual semula stok serta peralatan yang tinggal untuk ${rm(2500)}. Kerja tetap sebagai ${g.job.title} kekal jadi tumpuan kau.`;
+    } else if (g.studying){
+      g.status=`Pelajar ${g.studying.label}`;
+      text=`Kau tutup perniagaan sendiri dan jual semula stok serta peralatan yang tinggal untuk ${rm(2500)}. Lepas ni kau fokus belajar semula.`;
+    } else if (g.retired){
+      g.status="Bersara";
+      text=`Kau tutup perniagaan sendiri dan jual semula stok serta peralatan yang tinggal untuk ${rm(2500)}. Hidup pencen kau jadi lebih perlahan lepas ni.`;
+    } else {
+      g.financeMode="gig"; g.status="Kerja sambilan / gig"; g.unemployedYears=0;
+      text=`Kau tutup perniagaan sendiri dan jual semula stok serta peralatan yang tinggal untuk ${rm(2500)}. Lepas ni kau kembali pada kerja sambilan sambil fikir langkah seterusnya.`;
+    }
   } else if (kind==="labur"&&g.cash>=5000){
     g.cash-=5000; g.flags.pelaburan=Number(g.flags.pelaburan||0)+5000;
     text="Kau mula labur sikit untuk masa depan. Angkanya kau semak dalam panel Aset — hidup kau tak berputar keliling dia.";
@@ -10404,8 +12487,9 @@ function careerAction(prev:Game, kind:string):Game {
     ]).text;
   } else return prev;
   addLog(g,"Keputusan hidup",text,"peristiwa");
-  recordTx(g,`Tindakan: ${kind}`,g.cash-before,
-    ["bisnes","labur","motor","kereta","rumah"].includes(kind)?"Beli aset":"Pendapatan");
+  recordTx(g,kind==="tutup-bisnes"?"Tutup perniagaan":`Tindakan: ${kind}`,g.cash-before,
+    ["bisnes","bisnes-sampingan","bisnes-fokus","labur","motor","kereta","rumah"].includes(kind)?"Beli aset"
+    :kind==="tutup-bisnes"?"Jual aset":"Pendapatan");
   return g;
 }
 
@@ -10436,7 +12520,7 @@ class AppErrorBoundary extends Component<
             <button onClick={this.props.onNewLife}
               className="mt-2 w-full rounded-2xl py-3.5 text-sm font-extrabold text-white active:scale-[0.98]"
               style={{background:"var(--green-btn)"}}>Mula Hidup Baharu</button>
-            <p className="mt-4 text-[11px]" style={{color:"var(--muted)"}}>Versi 3.0.1</p>
+            <p className="mt-4 text-[11px]" style={{color:"var(--muted)"}}>Versi {APP_VERSION}</p>
           </div>
         </div>
       </div>
@@ -10481,7 +12565,7 @@ function WorldEntitySection({game,setGame,filter,selectedEntityId,setSelectedEnt
               {entityEmoji(selected)} {selected.name}
               <span className="block text-xs font-bold" style={{color:"var(--muted)"}}>
                 {ENTITY_KIND_LABEL[selected.kind]} · {selected.species} · umur {Math.round(selected.age)} tahun
-                {selected.owner==="player"?" · haiwan peliharaan kau":""} · {selected.status}
+                {selected.owner==="player"?" · haiwan peliharaan kau":""} · {entityStatusLabel(selected)}
               </span>
             </p>
             <button onClick={()=>setSelectedEntityId(null)} aria-label="Tutup"
@@ -10490,8 +12574,8 @@ function WorldEntitySection({game,setGame,filter,selectedEntityId,setSelectedEnt
           </div>
           <ul className="mt-2 space-y-1 text-[13px] leading-relaxed">
             <li><b>Sifat:</b> {selected.personality.join(", ")}</li>
-            <li><b>Tempat dia:</b> {selected.location} · {naturalText(selected.habitat)} · {naturalText(selected.movement)}</li>
-            <li><b>Hari-hari dia:</b> {naturalText(selected.lastAction||selected.routine)}</li>
+            <li><b>Tempat dia:</b> {selected.location} · {naturalText(selected.habitat)}{entityStatusLabel(selected)==="aktif"||entityStatusLabel(selected)==="rosak"?` · ${naturalText(selected.movement)}`:""}</li>
+            <li><b>{entityStatusLabel(selected)==="aktif"||entityStatusLabel(selected)==="rosak"?"Hari-hari dia":"Status semasa"}:</b> {entityActivityText(selected)}</li>
             {selected.kind==="organization" && <li><b>Pekerja</b> {selected.workers} orang · <b>Ahli/pelanggan</b> {selected.members} orang</li>}
             {selected.kind==="autonomous" && <li><b>Bateri</b> {Math.round(selected.battery)}% · <b>Keadaan</b> {selected.condition>=60?"baik":selected.condition>=35?"sederhana":"perlu dibaiki"}</li>}
             {selected.memory.length>0 && <li><b>Kenangan terakhir:</b> {naturalText(selected.memory[selected.memory.length-1])}</li>}
@@ -10530,9 +12614,9 @@ function WorldEntitySection({game,setGame,filter,selectedEntityId,setSelectedEnt
               <span className="block text-sm font-extrabold leading-snug [overflow-wrap:anywhere]">{e.name}</span>
               <span className="block text-xs leading-snug" style={{color:"var(--muted)"}}>
                 {ENTITY_KIND_LABEL[e.kind]} · {e.species} · umur {Math.round(e.age)}
-                {e.owner==="player"?" · peliharaan kau":""} · {e.alive?e.status:"telah mati/bubar"}
+                {e.owner==="player"?" · peliharaan kau":""} · {entityStatusLabel(e)}
               </span>
-              <span className="block truncate text-xs" style={{color:"var(--muted)"}}>{naturalText(e.lastAction||e.routine)}</span>
+              <span className="block truncate text-xs" style={{color:"var(--muted)"}}>{entityActivityText(e)}</span>
             </span>
           </button>
         ))}
@@ -10673,6 +12757,9 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
   const [saveRetrying, setSaveRetrying] = useState(false);
   const [corruptSave, setCorruptSave] = useState(false);
   const [saveNote, setSaveNote] = useState("");
+  /* 3.2.1: status simpanan sebenar — tajuk tidak sesekali dakwa
+     tersimpan sebelum tulis berjaya. */
+  const [saveStatus, setSaveStatus] = useState<"belum"|"menyimpan"|"tersimpan"|"gagal">("belum");
   const [oldSave, setOldSave] = useState(false);
   const [showMemory, setShowMemory] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -10690,9 +12777,16 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
   const [worldTestRun, setWorldTestRun] = useState<{kind:string;progress:number}|null>(null);
   const worldTestCancelRef = useRef(false);
   const [tutorialStep, setTutorialStep] = useState<number|null>(null);
+  const [nameError, setNameError] = useState("");
+  const [assetConfirm, setAssetConfirm] = useState<{kind:string;label:string;cost:number}|null>(null);
+  const [businessStartChoice, setBusinessStartChoice] = useState(false);
+  const [businessCloseConfirm, setBusinessCloseConfirm] = useState(false);
   const logRef = useRef<HTMLDivElement|null>(null);
+  const lastFocusRef = useRef<HTMLElement|null>(null);
+  const scrollStateRef = useRef<{lifeId:string;age:number}>({lifeId:"",age:-1});
   const saveIdRef = useRef<string|null>(null);
   const savingRef = useRef(false);
+  const pendingSaveRef = useRef<Game|null>(null);
   const loadedRef = useRef(false);
   const bootSeqRef = useRef(0);
   /* Simpanan sudah meninggal dimuat apa adanya: autosave/migration
@@ -10852,7 +12946,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
       } else {
         saveIdRef.current = latest.id;
         const compatible = [latest.value.version, latest.value.game.version]
-          .some((v:any)=>["2.0","2.1","2.2","2.2.1","2.3","3.0","3.0.1"].includes(v));
+          .some((v:any)=>["2.0","2.1","2.2","2.2.1","2.3","3.0","3.0.1","3.1.0","3.2.0","3.2.1"].includes(v));
         if (!compatible) {
           setOldSave(true); setSaveSlow(false);
         } else if (latest.value.game?.dead) {
@@ -10862,6 +12956,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
           deadSaveLoadedRef.current = true;
           setGame(latest.value.game);
           setCorruptSave(false); setOldSave(false); setSaveSlow(false);
+          setSaveStatus("tersimpan");
           setSaveNote("Hidup lama kau disambung.");
         } else {
           /* memori varian rentas hidup — kegagalan tidak sekat boot */
@@ -10876,6 +12971,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
             if (seq!==bootSeqRef.current) return;
             setGame(loaded);
             setCorruptSave(false); setOldSave(false); setSaveSlow(false);
+            setSaveStatus("tersimpan");
             setSaveNote("Hidup lama kau disambung.");
           } catch {
             /* save rosak: jangan sangkut — mesej + pilihan di skrin cipta */
@@ -10963,11 +13059,17 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
   },[game]);
 
   const randomize = () => {
-    /* Satu bundle coherent: asal → jantina → nama → ibu bapa → negeri lahir. */
-    const asal = pick(ASAL_OPTIONS);
-    const g = Math.random()<0.5?"Lelaki":"Perempuan";
-    const id = generateFamily(asal, g, "");
-    setIdentity(id); setName(id.playerName); setNameAuto(true);
+    /* Satu bundle coherent: asal → jantina → nama → ibu bapa → negeri lahir.
+       ISU-09: Rawak jana nama baharu dan kemas kini input yang kelihatan. */
+    let asal = pick(ASAL_OPTIONS);
+    let g = Math.random()<0.5?"Lelaki":"Perempuan";
+    let id = generateFamily(asal, g, "");
+    for (let i=0;i<8 && id.playerName===name;i++){
+      asal = pick(ASAL_OPTIONS);
+      g = Math.random()<0.5?"Lelaki":"Perempuan";
+      id = generateFamily(asal, g, "");
+    }
+    setIdentity(id); setName(id.playerName); setNameAuto(true); setNameError("");
     setAsalSel(asal); setGender(g);
     setStateSel(pickBirthState(id));
     setFamily(pick(["B40","M40","T20"] as Game["family"][]));
@@ -10984,6 +13086,15 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
   };
 
   const start = (age:number) => {
+    /* ISU-09: nama kosong/whitespace tidak mula dan tidak guna
+       nama janaan lama secara senyap. */
+    if (!name.trim()){
+      setNameError("Sila isi nama atau tekan Rawak.");
+      setConfirmStartAge(null);
+      document.getElementById("nama-watak")?.focus();
+      return;
+    }
+    setNameError("");
     /* Hidup baharu benar-benar bermula di sini — barulah hidup lama
        diganti. Muat simpanan yang masih berjalan diabaikan supaya
        ia tidak menimpa hidup baharu yang baru dimulakan. */
@@ -11002,19 +13113,81 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
   /* Dari Cipta Watak: kalau ada hidup tersimpan di belakang, minta
      pengesahan dahulu sebelum hidup lama diganti. */
   const requestStart = (age:number) => {
+    if (!name.trim()){
+      setNameError("Sila isi nama atau tekan Rawak.");
+      document.getElementById("nama-watak")?.focus();
+      return;
+    }
+    setNameError("");
     if (game) setConfirmStartAge(age);
     else start(age);
   };
+  /* ISU-08: transaksi aset — amaran pengesahan tambahan bila baki
+     selepas transaksi bawah RM1,000; batal tiada perubahan state. */
+  const executeAssetAction = (kind:string) => {
+    setAssetConfirm(null);
+    if (kind==="lesen-motor"||kind==="lesen-kereta"){
+      setPanel(null);
+      setGame(g=>g?openLicenseEvent(g,kind as LicenseKind):g);
+    } else setGame(g=>g?careerAction(g,kind):g);
+  };
+  const requestAssetAction = (kind:string,label:string,cost:number) => {
+    /* Ada kerja tetap: modal pilihan sampingan/fokus jadi pengesahan
+       kos sekali — tiada modal amaran baki rendah berasingan. */
+    if (kind==="bisnes" && game?.job && !game.flags.ada_bisnes) setBusinessStartChoice(true);
+    else if (game && game.cash-cost<1000) setAssetConfirm({kind,label,cost});
+    else executeAssetAction(kind);
+  };
   const finishTutorial = () => {
     setTutorialStep(null);
-    setGame(g=> g ? {...g, flags:{...g.flags, tutorial_selesai:true}} : g);
+    setGame(g=> g ? {...g, flags:{...g.flags, tutorial_selesai :true}} : g);
   };
 
-  /* log auto-scroll ke entri terbaharu */
+  /* ISU-10: Sambung Hidup scroll sekali ke entri terkini selepas
+     render; selepas itu hanya bila umur bertambah — bukan setiap
+     perubahan state kecil. Hormati reduced motion. */
   useEffect(()=>{
+    if (screen!=="game" || !game) return;
     const el = logRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  },[game?.age, game?.timeline.length, game?.pending?.id]);
+    if (!el) return;
+    const prev = scrollStateRef.current;
+    const firstForLife = prev.lifeId!==game.lifeId;
+    const aged = prev.lifeId===game.lifeId && game.age>prev.age;
+    if (firstForLife || aged){
+      const reduced = typeof window!=="undefined"
+        && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      el.scrollTo({top:el.scrollHeight, behavior:reduced?"auto":"smooth"});
+    }
+    scrollStateRef.current = {lifeId:game.lifeId, age:game.age};
+  },[screen, game?.lifeId, game?.age]);
+
+  /* ISU-06: Escape tutup modal/dialog yang boleh ditutup dan fokus
+     pulih ke elemen pembuka; listener dibersihkan. */
+  useEffect(()=>{
+    const remember = (e:Event) => {
+      const t = (e.target as HTMLElement)?.closest?.("button,a,input,select,[tabindex]") as HTMLElement|null;
+      if (t && !t.closest(".fixed")) lastFocusRef.current = t;
+    };
+    const onKey = (e:KeyboardEvent) => {
+      if (e.key!=="Escape") return;
+      if (businessStartChoice) setBusinessStartChoice(false);
+      else if (businessCloseConfirm) setBusinessCloseConfirm(false);
+      else if (assetConfirm) setAssetConfirm(null);
+      else if (confirmReset) setConfirmReset(false);
+      else if (confirmStartAge!==null) setConfirmStartAge(null);
+      else if (menuOpen) setMenuOpen(false);
+      else if (showMemory) setShowMemory(false);
+      else if (panel) setPanel(null);
+      else return;
+      requestAnimationFrame(()=>lastFocusRef.current?.focus?.());
+    };
+    document.addEventListener("pointerdown", remember, true);
+    document.addEventListener("keydown", onKey);
+    return ()=>{
+      document.removeEventListener("pointerdown", remember, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  },[assetConfirm, businessStartChoice, businessCloseConfirm, confirmReset, confirmStartAge, menuOpen, showMemory, panel]);
 
   const jumpToSchool = () => setGame(g=>{
     if (!g) return g;
@@ -11067,11 +13240,11 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
      Padding atas guna inset hos (--safe-area-inset-top, yang ikut
      env(safe-area-inset-top) iOS), supaya kandungan tidak tertutup
      notch/Dynamic Island; Android/desktop tanpa notch kekal 0. */
-  const shell = (children:any, full=false) => (
+  const shell = (children:any, full=false, wide=false) => (
     <div data-safe-area-inset-root className="h-[100dvh] overflow-x-clip"
       style={{boxSizing:"border-box", paddingTop:"var(--safe-area-inset-top)",
         background:"linear-gradient(180deg,var(--header-top) 0,var(--header-top) max(var(--safe-area-inset-top),env(safe-area-inset-top,0px)),var(--bg) max(var(--safe-area-inset-top),env(safe-area-inset-top,0px)))"}}>
-      <div className={`mx-auto h-full w-full max-w-[480px] ${full?"overflow-hidden":"overflow-y-auto"} sm:shadow-[0_0_40px_rgba(18,41,77,0.25)]`}
+      <div className={`mx-auto h-full w-full ${wide?"max-w-[480px] lg:max-w-[1080px]":"max-w-[480px]"} ${full?"overflow-hidden":"overflow-y-auto"} sm:shadow-[0_0_40px_rgba(18,41,77,0.25)]`}
         style={full
           ? {background:"#fff"}
           : {background:"transparent",
@@ -11178,6 +13351,12 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
             ))}
           </ol>
         </div>
+        <footer className="mt-6 pb-2 text-center">
+          <p className="text-sm font-extrabold" style={{color:"var(--navy)"}}>HidupKuMY {APP_VERSION}</p>
+          <p className="mx-auto mt-1 max-w-[340px] text-xs leading-relaxed" style={{color:"var(--muted)"}}>
+            Kemajuan disimpan automatik. Data mungkin tidak berpindah antara browser atau peranti.
+          </p>
+        </footer>
       </div>
     </div>
   );
@@ -11187,7 +13366,8 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
     <div className="pt-0">
       <div className="songket bleed-x py-5 text-white shadow-md" style={{background:"var(--header-bg)"}}>
         <button onClick={()=>{ setConfirmStartAge(null); setScreen("welcome"); }}
-          className="rounded-full px-3.5 py-2 text-[13px] font-extrabold text-white active:scale-95"
+          aria-label="Kembali ke halaman awal"
+          className="min-h-[44px] rounded-full px-3.5 py-2 text-[13px] font-extrabold text-white active:scale-95"
           style={{background:"rgba(255,255,255,0.16)",border:"1.5px solid rgba(255,255,255,0.35)"}}>
           ← Kembali
         </button>
@@ -11255,13 +13435,21 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
           </button>
         </div>
 
-        <label className="mt-4 block text-xs font-bold" style={{color:"var(--muted)"}}>NAMA</label>
-        <input value={name} onChange={e=>{setName(e.target.value); setNameAuto(false);}} placeholder="cth. Aina Sofea"
-          className="mt-1 w-full rounded-xl px-3 py-3 text-base outline-none"
-          style={{border:"1.5px solid var(--line)",background:"var(--surface2)"}} />
+        <label htmlFor="nama-watak" className="mt-4 block text-xs font-bold" style={{color:"var(--muted)"}}>NAMA</label>
+        <input id="nama-watak" value={name}
+          onChange={e=>{setName(e.target.value); setNameAuto(false); if(e.target.value.trim()) setNameError("");}}
+          placeholder="cth. Aina Sofea" aria-invalid={!!nameError}
+          aria-describedby={nameError?"ralat-nama":undefined}
+          className="mt-1 w-full scroll-mb-48 rounded-xl px-3 py-3 text-base outline-none"
+          style={{border:`1.5px solid ${nameError?"var(--danger)":"var(--line)"}`,background:"var(--surface2)"}} />
+        {nameError && (
+          <p id="ralat-nama" role="alert" className="mt-1.5 text-sm font-bold" style={{color:"var(--danger)"}}>
+            {nameError}
+          </p>
+        )}
 
-        <label className="mt-4 block text-xs font-bold" style={{color:"var(--muted)"}}>JANTINA</label>
-        <div className="mt-1 grid grid-cols-2 gap-2">
+        <p id="label-jantina" className="mt-4 text-xs font-bold" style={{color:"var(--muted)"}}>JANTINA</p>
+        <div role="group" aria-labelledby="label-jantina" className="mt-1 grid grid-cols-2 gap-2">
           {["Lelaki","Perempuan"].map(g=>(
             <button key={g} onClick={()=>changeGender(g)}
               className="rounded-xl py-3 text-sm font-bold active:scale-[0.98]"
@@ -11273,9 +13461,9 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
           ))}
         </div>
 
-        <label className="mt-4 block text-xs font-bold" style={{color:"var(--muted)"}}>NEGERI KELAHIRAN</label>
-        <select value={stateSel} onChange={e=>setStateSel(e.target.value)}
-          className="mt-1 w-full rounded-xl px-3 py-3 text-base outline-none"
+        <label htmlFor="negeri-kelahiran" className="mt-4 block text-xs font-bold" style={{color:"var(--muted)"}}>NEGERI KELAHIRAN</label>
+        <select id="negeri-kelahiran" value={stateSel} onChange={e=>setStateSel(e.target.value)}
+          className="mt-1 w-full scroll-mb-48 rounded-xl px-3 py-3 text-base outline-none"
           style={{border:"1.5px solid var(--line)",background:"var(--surface2)"}}>
           {STATES.map(s=><option key={s} value={s}>{s}</option>)}
         </select>
@@ -11286,8 +13474,8 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
           Mak: {identity.motherName} · Ayah: {identity.fatherName}
         </p>
 
-        <label className="mt-4 block text-xs font-bold" style={{color:"var(--muted)"}}>LATAR KELUARGA</label>
-        <div className="mt-1 grid grid-cols-3 gap-2">
+        <p id="label-latar-keluarga" className="mt-4 text-xs font-bold" style={{color:"var(--muted)"}}>LATAR KELUARGA</p>
+        <div role="group" aria-labelledby="label-latar-keluarga" className="mt-1 grid grid-cols-3 gap-2">
           {(["B40","M40","T20"] as const).map(f=>(
             <button key={f} onClick={()=>setFamily(f)}
               className="rounded-xl py-3 text-sm font-extrabold active:scale-[0.98]"
@@ -11300,8 +13488,8 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
         </div>
 
 
-        <label className="mt-4 block text-xs font-bold" style={{color:"var(--muted)"}}>ASAL NAMA KELUARGA</label>
-        <div className="mt-1 flex flex-wrap gap-2">
+        <p id="label-asal-nama" className="mt-4 text-xs font-bold" style={{color:"var(--muted)"}}>ASAL NAMA KELUARGA</p>
+        <div role="group" aria-labelledby="label-asal-nama" className="mt-1 flex flex-wrap gap-2">
           {ASAL_OPTIONS.map(a=>(
             <button key={a} onClick={()=>changeAsal(a)}
               className="rounded-full px-3.5 py-2.5 text-sm font-bold active:scale-[0.97]"
@@ -11314,39 +13502,61 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
         </div>
 
 
-        {confirmStartAge!==null && game ? (
-          <div className="mt-6 rounded-3xl p-5" style={{background:"var(--gold-soft)",border:"1.5px solid var(--gold)"}}>
-            <p className="text-sm font-extrabold">Ganti hidup lama?</p>
-            <p className="mt-1 text-sm leading-relaxed">
-              Hidup {game.name} (umur {game.age} tahun) akan diganti dengan hidup baharu
-              bermula umur {confirmStartAge} tahun. Kalau kau batal, hidup lama kekal tersimpan.
-            </p>
-            <button onClick={()=>start(confirmStartAge)}
-              className="mt-3 w-full rounded-2xl py-3.5 text-[15px] font-extrabold text-white shadow-md active:scale-[0.98]"
-              style={{background:"var(--green-btn)"}}>
-              Ya, Mula Hidup Baharu
-            </button>
-            <button onClick={()=>setConfirmStartAge(null)}
-              className="mt-2 w-full rounded-2xl py-3.5 text-[15px] font-extrabold active:scale-[0.98]"
-              style={{background:"#fff",border:"1.5px solid var(--line)",color:"var(--navy)"}}>
-              Batal, Kekalkan Hidup Lama
-            </button>
+        {/* ISU-07: kawasan tindakan mula sticky di bawah panel,
+            safe-area inset + padding bawah cukup; tidak menutup
+            input terakhir kerana ia dalam aliran selepas input. */}
+        <div className="sticky bottom-0 z-10 -mx-5 mt-6 px-5 pt-3"
+          style={{background:"#fff",borderTop:"1px solid var(--line)",
+            paddingBottom:"calc(1rem + env(safe-area-inset-bottom, 0px))",
+            boxShadow:"0 -8px 20px rgba(18,41,77,0.08)"}}>
+          <button onClick={()=>requestStart(16)}
+            className="w-full rounded-2xl py-4 text-base font-extrabold text-white shadow-md active:scale-[0.98]"
+            style={{background:"var(--blue)"}}>
+            ⚡ Mula Umur 16
+          </button>
+          <p className="mt-1 text-center text-xs leading-relaxed" style={{color:"var(--muted)"}}>
+            Terus ke Tingkatan 4, SPM tahun depan — langkau zaman kanak-kanak.
+          </p>
+          <button onClick={()=>requestStart(0)}
+            className="mt-3 w-full rounded-2xl py-4 text-base font-extrabold text-white shadow-md active:scale-[0.98]"
+            style={{background:"var(--green-btn)"}}>
+            👶 Mula Dari Lahir — Umur 0
+          </button>
+          <p className="mt-1 text-center text-xs leading-relaxed" style={{color:"var(--muted)"}}>
+            Dari bayi, ikut seluruh zaman kanak-kanak sampai dewasa.
+          </p>
+        </div>
+        {/* ISU-02: pengesahan Hidup Baharu modal responsif;
+            Batal pilihan selamat dan fokus lalai. */}
+        {confirmStartAge!==null && game && (
+          <div className="fadein fixed inset-0 z-[80] overflow-y-auto px-4 pb-8 pt-[max(1rem,var(--safe-area-inset-top))]"
+            style={{background:"rgba(10,22,40,0.72)",backdropFilter:"blur(3px)"}}>
+            <div className="flex min-h-full items-center justify-center">
+              <div role="dialog" aria-modal="true" aria-labelledby="tajuk-ganti-hidup"
+                className="pop w-full max-w-[420px] rounded-3xl bg-white p-5 shadow-2xl">
+                <h2 id="tajuk-ganti-hidup" className="text-lg font-extrabold">Ganti hidup semasa?</h2>
+                <p className="mt-2 text-sm leading-relaxed">
+                  Hidup semasa <b className="[overflow-wrap:anywhere]">{game.name}</b> (umur {game.age} tahun)
+                  akan diganti dengan hidup baharu bermula umur {confirmStartAge} tahun.
+                  Hidup semasa tidak boleh disambung semula selepas ini.
+                  Kalau kau batal, hidup semasa kekal tersimpan.
+                </p>
+                <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                  <button autoFocus onClick={()=>setConfirmStartAge(null)}
+                    className="min-h-[44px] flex-1 rounded-2xl px-4 py-3.5 text-[15px] font-extrabold active:scale-[0.98]"
+                    style={{background:"#fff",border:"1.5px solid var(--line)",color:"var(--navy)"}}>
+                    Batal, Kekalkan Hidup Semasa
+                  </button>
+                  <button onClick={()=>start(confirmStartAge)}
+                    className="min-h-[44px] flex-1 rounded-2xl px-4 py-3.5 text-[15px] font-extrabold text-white shadow-md active:scale-[0.98]"
+                    style={{background:"var(--danger)"}}>
+                    Ya, Ganti Hidup Semasa
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
-        ) : (<>
-        <button onClick={()=>requestStart(16)}
-          className="mt-6 w-full rounded-2xl py-4 text-base font-extrabold text-white shadow-md active:scale-[0.98]"
-          style={{background:"var(--blue)"}}>
-          ⚡ Mula Umur 16
-        </button>
-        <p className="mt-1 text-center text-xs" style={{color:"var(--muted)"}}>
-          Terus ke Tingkatan 4. SPM tahun depan.
-        </p>
-        <button onClick={()=>requestStart(0)}
-          className="mt-3 w-full rounded-2xl py-4 text-base font-extrabold text-white shadow-md active:scale-[0.98]"
-          style={{background:"var(--green-btn)"}}>
-          👶 Mula Dari Lahir — Umur 0
-        </button>
-        </>)}
+        )}
         {saveNote && !game && <p className="mt-4 text-center text-xs" style={{color:"var(--muted)"}}>{naturalText(saveNote)}</p>}
       </div>
     </div>
@@ -11522,7 +13732,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
         <p className="mt-2 text-sm leading-relaxed [overflow-wrap:anywhere]" style={{color:"var(--muted)"}}>
           Mak ({game.mother.name}): {healthLabel(game.mother).toLowerCase()}{game.mother.alive?` (umur ${game.mother.age})`:""} ·{" "}
           Ayah ({game.father.name}): {healthLabel(game.father).toLowerCase()}{game.father.alive?` (umur ${game.father.age})`:""} ·{" "}
-          {game.friendMet
+          {friendIntroduced(game)
             ? `${game.friend.name}, kawan rapat sejak kecil: ${healthLabel(game.friend).toLowerCase()}.`
             : "Kawan rapat: belum sempat berkenalan."}
         </p>
@@ -11547,50 +13757,42 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
   const usedCount = 2 - game.slotsLeft;
 
   return shell(
-    <div className="relative grid h-full min-h-0 overflow-hidden bg-white"
+    <div className="game-grid relative grid h-full min-h-0 overflow-hidden bg-white"
       style={{gridTemplateRows:"auto auto minmax(0,1fr) auto auto"}}>
-      {/* 1 · header hijau tua dengan logo rasmi */}
-      <header className="songket flex h-[58px] items-center gap-1.5 text-white"
+      {/* 1 · header hijau tua — ISU-02: flex min-width:0, jenama boleh
+          mengecil, butang 44px tidak bertindih pada 320px. */}
+      <header className="game-header songket flex min-h-[58px] min-w-0 items-center gap-1 text-white"
         style={{gridRow:1,background:"var(--header-bg)",
-          paddingLeft:"max(0.625rem, env(safe-area-inset-left, 0px))",
-          paddingRight:"max(0.625rem, env(safe-area-inset-right, 0px))"}}>
+          paddingLeft:"max(0.5rem, env(safe-area-inset-left, 0px))",
+          paddingRight:"max(0.5rem, env(safe-area-inset-right, 0px))"}}>
         <button onClick={()=>setMenuOpen(true)} aria-label="Menu"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full active:scale-95"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full active:scale-95"
           style={{background:"rgba(255,255,255,0.14)"}}>
           <Menu size={19}/>
         </button>
-        <p className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
-          <BrandMark className="h-10 w-10"/>
-          <BrandWordmark className="text-[16px] sm:text-[18px]"/>
+        <p className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
+          <BrandMark className="h-8 w-8 sm:h-10 sm:w-10"/>
+          <BrandWordmark className="min-w-0 text-[14px] sm:text-[18px]"/>
         </p>
-        <button onClick={()=>setPanel(panel==="dunia"?null:"dunia")}
-          className="shrink-0 rounded-full px-2.5 py-2 text-[13px] font-extrabold text-white active:scale-95"
+        <button onClick={()=>setPanel(panel==="dunia"?null:"dunia")} aria-label="Dunia"
+          className="flex min-h-[44px] shrink-0 items-center justify-center rounded-full px-2 py-2 text-[13px] font-extrabold text-white active:scale-95 sm:px-3"
           style={{background:panel==="dunia"?"var(--emerald2)":"rgba(255,255,255,0.16)",
-            border:"1.5px solid rgba(255,255,255,0.35)"}}>🌍 Dunia</button>
-        {!confirmReset ? (
-          <button onClick={()=>setConfirmReset(true)}
-            className="shrink-0 rounded-full px-2.5 py-2 text-[12px] font-extrabold active:scale-95 sm:px-3.5 sm:text-[13px]"
-            style={{background:"rgba(255,255,255,0.14)",color:"var(--gold)",border:"1.5px solid rgba(242,183,5,0.55)"}}>
-            Hidup Baharu
-          </button>
-        ) : (
-          <span className="flex shrink-0 gap-1.5">
-            <button onClick={resetLife} className="rounded-full px-3 py-2 text-xs font-extrabold text-white active:scale-95" style={{background:"var(--danger)"}}>
-              Tamatkan hidup ini?
-            </button>
-            <button onClick={()=>setConfirmReset(false)} className="rounded-full px-3 py-2 text-xs font-bold text-white active:scale-95" style={{background:"rgba(255,255,255,0.2)"}}>
-              Batal
-            </button>
-          </span>
-        )}
+            border:"1.5px solid rgba(255,255,255,0.35)"}}>
+          <span aria-hidden>🌍</span><span className="hidden min-[380px]:inline">&nbsp;Dunia</span>
+        </button>
+        <button onClick={()=>setConfirmReset(true)} aria-label="Hidup Baharu"
+          className="min-h-[44px] shrink-0 whitespace-nowrap rounded-full px-2 py-2 text-[12px] font-extrabold active:scale-95 sm:px-3.5 sm:text-[13px]"
+          style={{background:"rgba(255,255,255,0.14)",color:"var(--gold)",border:"1.5px solid rgba(242,183,5,0.55)"}}>
+          Hidup Baharu
+        </button>
       </header>
 
       {/* 2 · strip profil */}
-      <div className="grid grid-cols-[54px_minmax(0,1fr)_98px] items-center gap-2.5 py-2.5"
+      <div className="game-profile grid min-w-0 grid-cols-[48px_minmax(0,1fr)_minmax(0,104px)] items-center gap-2 py-2.5"
         style={{gridRow:2,background:"var(--profile-bg)",borderBottom:"1px solid var(--line)",
           paddingLeft:"max(0.75rem, env(safe-area-inset-left, 0px))",
           paddingRight:"max(0.75rem, env(safe-area-inset-right, 0px))"}}>
-        <div className="flex h-[54px] w-[54px] items-center justify-center rounded-full bg-white text-[32px] leading-none shadow-sm"
+        <div className="flex h-[48px] w-[48px] items-center justify-center rounded-full bg-white text-[30px] leading-none shadow-sm"
           style={{border:"2px solid #fff"}} aria-hidden>{avatarEmoji(game)}</div>
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
@@ -11599,9 +13801,9 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
               style={{color:"var(--blue)",fontSize:`clamp(13px,${Math.min(5.4,95/Math.max(12,game.name.length))}vw,20px)`}}
               title={game.name}>{game.name}</h1>
             <button onClick={()=>setPanel("profil")} aria-label="Info profil"
-              className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full text-white active:scale-95"
-              style={{background:"var(--blue)"}}>
-              <Info size={11}/>
+              className="-my-3 -mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full active:scale-95">
+              <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full text-white"
+                style={{background:"var(--blue)"}}><Info size={13}/></span>
             </button>
           </div>
           <p className="mt-0.5 truncate text-[13px]" style={{color:"var(--muted)"}} title={profileStatus(game)}>
@@ -11615,14 +13817,16 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
             const amount = showDebt ? debt : Math.max(0, moneyShown(game));
             const text = rm(amount);
             return (<>
-              <p className="mono whitespace-nowrap font-extrabold leading-none tabular-nums"
+              <p className="mono truncate whitespace-nowrap font-extrabold leading-none tabular-nums"
+                title={`${showDebt?"Hutang":moneyLabel(game)}: ${text}`}
+                aria-label={`${showDebt?"Hutang":moneyLabel(game)} ${text}`}
                 style={{color:showDebt?"var(--danger)":"var(--blue)",
                   fontSize:text.length>10?"13px":text.length>8?"15px":"18px"}}>{text}</p>
-              <p className="mt-1 whitespace-nowrap text-[11px] font-bold" style={{color:showDebt?"var(--danger)":"var(--muted)"}}>
+              <p className="mt-1 truncate whitespace-nowrap text-[12px] font-bold" title={showDebt?"Hutang":moneyLabel(game)} style={{color:showDebt?"var(--danger)":"var(--muted)"}}>
                 {showDebt?"Hutang":moneyLabel(game)}
               </p>
               {game.age>=7 && game.lastFinanceSummary && (
-                <p className="mono mt-0.5 whitespace-nowrap text-[9px] font-bold tabular-nums"
+                <p className="mono mt-0.5 truncate whitespace-nowrap text-[12px] font-bold tabular-nums"
                   style={{color:game.lastFinanceSummary.cashChange>=0?"var(--emerald)":"var(--danger)"}}>
                   {(game.lastFinanceSummary.cashChange>=0?"+":"−")+rm(Math.abs(game.lastFinanceSummary.cashChange))} tahun lepas
                 </p>)}
@@ -11634,7 +13838,8 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
       {/* 5 · panel statistik — dalam aliran grid, latar putih solid, bukan overlay */}
       {/* Panel paling bawah: latar putihnya merebak masuk kawasan home
           indicator, kandungan statistik kekal di atas safe area bawah. */}
-      <div className="relative bg-white pt-[22px]"
+      <div id="panel-statistik" data-tutorial-target="statistik"
+        className={`game-stats relative bg-white pt-[22px] ${tutorialStep===1?"ring-4 ring-inset ring-[var(--gold)]":""}`}
         style={{gridRow:5,borderTop:"1.5px solid var(--line)",
           paddingLeft:"max(1rem, env(safe-area-inset-left, 0px))",
           paddingRight:"max(1rem, env(safe-area-inset-right, 0px))",
@@ -11685,6 +13890,63 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
             selectedEntityId={selectedEntityId} setSelectedEntityId={setSelectedEntityId}/>
         )}
         {relFilter==="manusia" && (<>
+        {(()=>{ const cur=currentPartner(game); if (!cur) return null;
+          const p=cur.npc; const conflict=partnerConflictOf(game);
+          const lastLog=typeof game.flags.pasangan_log_terakhir==="string"
+            ? game.flags.pasangan_log_terakhir : "";
+          return (
+          <div className="pop mt-3 rounded-2xl p-4" style={{background:"#fdf0ec",border:"1.5px solid #f0b8a6"}}>
+            <div className="flex items-center gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-xl" style={{border:"1px solid var(--line)"}} aria-hidden>💛</span>
+              <div className="min-w-0 flex-1">
+                <p className="text-base font-extrabold leading-snug [overflow-wrap:anywhere]">{p.name}</p>
+                <p className="text-xs font-bold" style={{color:"var(--muted)"}}>
+                  {partnerStatusLabel(game,p,cur.status)} · umur {p.age}
+                  {p.state!==game.state?` · tinggal di ${p.state}`:""}
+                  {p.kesihatan<55?" · kurang sihat":""}
+                </p>
+              </div>
+              <span className="mono shrink-0 text-sm font-extrabold">{p.closeness}</span>
+            </div>
+            <p className="mt-2 text-xs font-bold" style={{color:"var(--muted)"}}>
+              Kemesraan {p.closeness} · Percaya pada kau {p.trust}
+            </p>
+            <div className="mt-1 h-2.5 rounded-full bg-white">
+              <div className="h-full rounded-full transition-all duration-500"
+                style={{width:p.closeness+"%",background:"#e07a4a"}}/>
+            </div>
+            {conflict && (
+              <div className="mt-3 rounded-2xl bg-white p-3" style={{border:"1.5px solid #f0b8a6"}}>
+                <p className="text-[13px] leading-relaxed">
+                  {PARTNER_CONFLICTS[conflict.sebab].replaceAll("{nama}",firstNameOf(p.name))}
+                </p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {([["minta-maaf","Minta maaf"],["bincang","Bincang baik-baik"],
+                    ["bagi-ruang","Bagi ruang"],["buat-tak-tahu","Buat tidak tahu"]] as const).map(([choice,label])=>(
+                    <button key={choice} onClick={()=>setGame((g:Game|null)=>g?resolvePartnerConflict(g,choice):g)}
+                      className="rounded-full px-3 py-2 text-xs font-extrabold active:scale-95"
+                      style={{background:"var(--surface2)",border:"1.5px solid var(--line)",color:"var(--blue-dark)"}}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {partnerActionsFor(game).map(([kind,label])=>(
+                <button key={kind} onClick={()=>setGame((g:Game|null)=>g?interactPartner(g,kind):g)}
+                  className="rounded-full px-3 py-2 text-xs font-extrabold active:scale-95"
+                  style={{background:"#fff",border:"1.5px solid #f0b8a6",color:"#9a4a21"}}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            {lastLog && (
+              <p className="mt-3 rounded-2xl bg-white p-3 text-[13px] leading-relaxed" style={{border:"1px solid var(--line)"}}>
+                {naturalText(lastLog)}
+              </p>
+            )}
+          </div>); })()}
         <div className="mt-3 space-y-3">
           {[
             {label:"Mak", p:game.mother, emoji:"👩"},
@@ -11920,12 +14182,14 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
       )}
 
       {/* 3 · log cerita (satu-satunya kawasan scroll, berhenti di atas bar tab) */}
-      <div className="min-h-0" style={{gridRow:3}}>
+      <div id="log-cerita" data-tutorial-target="cerita"
+        className={`game-log min-h-0 min-w-0 ${tutorialStep===0?"ring-4 ring-inset ring-[var(--gold)]":""}`}
+        style={{gridRow:3}}>
         <StoryLog game={game} logRef={logRef}/>
       </div>
 
       {/* 4 · bar tab biru solid + butang bulat Umur di lajur tengah */}
-      <nav className="relative h-[76px]" style={{gridRow:4,background:"linear-gradient(180deg,#1f6fd6,#1859ad)",
+      <nav aria-label="Navigasi utama" className="game-nav relative h-[76px] min-w-0" style={{gridRow:4,background:"linear-gradient(180deg,#1f6fd6,#1859ad)",
         paddingLeft:"env(safe-area-inset-left, 0px)",
         paddingRight:"env(safe-area-inset-right, 0px)"}}>
         <div className="grid h-full grid-cols-5">
@@ -11937,18 +14201,20 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
             {id:"aktiviti" as const, label:"Aktiviti", icon:MoreHorizontal, bg:"var(--teal)"},
           ]).map((t,i)=> t===null ? <span key={i}/> : (
             <button key={t.id} onClick={()=>setPanel(panel===t.id?null:t.id)}
-              className="flex min-w-0 flex-col items-center justify-center gap-1 active:scale-95"
+              aria-label={t.label} aria-pressed={panel===t.id}
+              className="flex min-h-[44px] min-w-0 flex-col items-center justify-center gap-1 px-0.5 active:scale-95"
               style={{background:panel===t.id?"rgba(255,255,255,0.22)":"transparent"}}>
-              <span className="flex h-[44px] w-[44px] items-center justify-center rounded-full text-white" style={{background:t.bg}}>
+              <span className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full text-white" style={{background:t.bg}}>
                 <t.icon size={21}/>
               </span>
-              <span className="whitespace-nowrap text-[12px] font-bold leading-none text-white">{t.label}</span>
+              <span className="max-w-full truncate whitespace-nowrap text-[12px] font-bold leading-none text-white">{t.label}</span>
             </button>
           ))}
         </div>
-        <button onClick={()=>setGame(g=>g?ageUp(g):g)} disabled={!!game.pending || tutorialStep!==null}
+        <button id="butang-umur" data-tutorial-target="umur"
+          onClick={()=>setGame(g=>g?ageUp(g):g)} disabled={!!game.pending || tutorialStep!==null}
           aria-label={`Umur — naik ke ${game.age+1} tahun`}
-          className="absolute left-1/2 top-1/2 z-10 flex h-[92px] w-[92px] -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full text-white shadow-xl active:scale-95 disabled:opacity-60"
+          className={`absolute left-1/2 top-1/2 z-10 flex h-[92px] w-[92px] -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full text-white shadow-xl active:scale-95 disabled:opacity-60 ${tutorialStep===2?"ring-4 ring-[var(--gold)] ring-offset-2":""}`}
           style={{background:"radial-gradient(circle at 35% 30%,#2fbf63,var(--green-btn) 65%)",border:"5px solid #fff"}}>
           <Plus size={40} strokeWidth={3.5} className="-mb-1"/>
           <span className="text-[15px] font-extrabold leading-none">Umur</span>
@@ -11991,31 +14257,87 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                   <span>Aset</span><b>Perniagaan sendiri</b>
                 </li>)}
             </ul>
-            {!game.pending && game.age>=18 && (
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {([
-                  ["bisnes","Mula Perniagaan RM10,000",!game.flags.ada_bisnes&&game.cash>=10000],
-                  ["labur","Labur RM5,000",game.cash>=5000],
-                  ["motor","Beli Motor RM9,000",!game.flags.ada_motor&&!!game.flags.lesen_motor&&game.cash>=9000],
-                  ["kereta","Beli Kereta RM25,000",!game.flags.ada_kereta&&!!game.flags.lesen_kereta&&game.cash>=25000],
-                  ["rumah","Deposit Rumah RM15,000",!game.flags.ada_rumah&&game.cash>=15000],
-                  /* pemain buka pilihan lesen sendiri — popup tidak
-                     perlu ganggu setiap tahun untuk ini */
-                  ["lesen-motor","Ambil Lesen Motor (B2) RM650",!hasLicense(game,"lesen-motor")&&game.cash>=650],
-                  ["lesen-kereta","Ambil Lesen Kereta (D) RM1,300",!hasLicense(game,"lesen-kereta")&&game.cash>=1300],
-                ] as [string,string,boolean][]).filter(([, ,ok])=>ok).map(([kind,label])=>(
-                  <button key={kind} onClick={()=>{
-                      if (kind==="lesen-motor"||kind==="lesen-kereta"){
-                        setPanel(null);
-                        setGame(g=>g?openLicenseEvent(g,kind as LicenseKind):g);
-                      } else setGame(g=>g?careerAction(g,kind):g);
-                    }}
-                    className="rounded-full px-3 py-2 text-xs font-extrabold text-white active:scale-95" style={{background:"var(--blue)"}}>
-                    {label}
-                  </button>
+            {!game.pending && game.age>=18 && (()=> {
+              /* ISU-08: tindakan berkategori, kos + kesan/syarat jelas. */
+              const groups:{cat:string;items:[string,string,number,string,boolean,string][]}[] = [
+                {cat:"Lesen & keperluan",items:[
+                  ["lesen-motor","Ambil Lesen Motor (B2)",650,"Syarat beli motor sendiri",!hasLicense(game,"lesen-motor")&&game.cash>=650,
+                    hasLicense(game,"lesen-motor")?"Lesen B2 sudah ada":"Perlu sekurang-kurangnya RM650"],
+                  ["lesen-kereta","Ambil Lesen Kereta (D)",1300,"Syarat beli kereta sendiri",!hasLicense(game,"lesen-kereta")&&game.cash>=1300,
+                    hasLicense(game,"lesen-kereta")?"Lesen D sudah ada":"Perlu sekurang-kurangnya RM1,300"],
+                  ["motor","Beli Motor",9000,"Pengangkutan sendiri; perlu lesen B2",!game.flags.ada_motor&&!!game.flags.lesen_motor&&game.cash>=9000,
+                    game.flags.ada_motor?"Motor sudah ada":!game.flags.lesen_motor?"Perlu lesen B2 dahulu":"Perlu sekurang-kurangnya RM9,000"],
+                  ["kereta","Beli Kereta",25000,"Pengangkutan keluarga; perlu lesen D",!game.flags.ada_kereta&&!!game.flags.lesen_kereta&&game.cash>=25000,
+                    game.flags.ada_kereta?"Kereta sudah ada":!game.flags.lesen_kereta?"Perlu lesen D dahulu":"Perlu sekurang-kurangnya RM25,000"],
+                ]},
+                {cat:"Pelaburan & hartanah",items:[
+                  ["labur","Labur",5000,"Simpanan pelaburan mudah untuk masa depan",game.cash>=5000,"Perlu sekurang-kurangnya RM5,000"],
+                  ["rumah","Deposit Rumah",15000,"Rumah sendiri; deposit sekali bayar",!game.flags.ada_rumah&&game.cash>=15000,
+                    game.flags.ada_rumah?"Rumah sudah ada":"Perlu sekurang-kurangnya RM15,000"],
+                ]},
+                {cat:"Perniagaan",items:[
+                  game.flags.ada_bisnes
+                    ? ["tutup-bisnes","Tutup Perniagaan",0,"Jual semula stok & peralatan — untung tahunan berhenti",!game.dead,
+                        "Hidup telah tamat"]
+                    : ["bisnes","Mula Perniagaan",10000,
+                        game.job?"Modal bisnes kecil — pilih sampingan atau fokus sepenuh masa":"Modal bisnes kecil sendiri",
+                        game.cash>=10000,"Perlu sekurang-kurangnya RM10,000"],
+                ]},
+              ];
+              return (<>
+                {groups.map(group=>(
+                  <div key={group.cat} className="mt-4">
+                    <h3 className="text-sm font-extrabold">{group.cat}</h3>
+                    <div className="mt-2 space-y-2">
+                      {group.items.map(([kind,label,cost,effect,ok,reason])=>(
+                        <button key={kind} disabled={!ok}
+                          onClick={()=>kind==="tutup-bisnes"?setBusinessCloseConfirm(true):requestAssetAction(kind,label,cost)}
+                          className="min-h-[56px] w-full rounded-2xl px-4 py-3 text-left active:scale-[0.98] disabled:opacity-55"
+                          style={ok?{background:"var(--blue)",color:"#fff"}
+                            :{background:"var(--surface2)",border:"1.5px solid var(--line)",color:"var(--ink)"}}>
+                          <span className="flex flex-wrap justify-between gap-2">
+                            <b className="text-sm">{label}</b>
+                            <b className="mono text-sm">{kind==="tutup-bisnes"?"Dapat RM2,500":`Kos ${rm(cost)}`}</b>
+                          </span>
+                          <span className="mt-0.5 block text-xs leading-relaxed" style={{color:ok?"rgba(255,255,255,0.88)":"var(--muted)"}}>
+                            {effect}{ok?"":` · ${reason}`}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 ))}
-              </div>
-            )}
+                {assetConfirm && (
+                  <div className="fadein fixed inset-0 z-[80] overflow-y-auto px-4 pb-8 pt-[max(1rem,var(--safe-area-inset-top))]"
+                    style={{background:"rgba(10,22,40,0.72)",backdropFilter:"blur(3px)"}}>
+                    <div className="flex min-h-full items-center justify-center">
+                      <div role="dialog" aria-modal="true" aria-labelledby="tajuk-amaran-baki"
+                        className="pop w-full max-w-[420px] rounded-3xl bg-white p-5 shadow-2xl">
+                        <h2 id="tajuk-amaran-baki" className="text-lg font-extrabold">Baki akan jadi bawah RM1,000</h2>
+                        <p className="mt-2 text-sm leading-relaxed">
+                          {assetConfirm.label} kos {rm(assetConfirm.cost)}.
+                          Baki Bank (semasa) sekarang {rm(Math.max(0,game.cash))},
+                          baki selepas transaksi <b>{rm(game.cash-assetConfirm.cost)}</b>.
+                          Teruskan juga?
+                        </p>
+                        <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                          <button autoFocus onClick={()=>setAssetConfirm(null)}
+                            className="min-h-[44px] flex-1 rounded-2xl px-4 py-3.5 text-[15px] font-extrabold active:scale-[0.98]"
+                            style={{background:"#fff",border:"1.5px solid var(--line)",color:"var(--navy)"}}>
+                            Batal
+                          </button>
+                          <button onClick={()=>executeAssetAction(assetConfirm.kind)}
+                            className="min-h-[44px] flex-1 rounded-2xl px-4 py-3.5 text-[15px] font-extrabold text-white shadow-md active:scale-[0.98]"
+                            style={{background:"var(--blue)"}}>
+                            Ya, Teruskan
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </>);
+            })()}
             <h3 className="mt-4 text-sm font-extrabold">Ringkasan Tahun Lepas{game.lastFinanceSummary?` (umur ${game.lastFinanceSummary.age})`:""}</h3>
             {!game.lastFinanceSummary
               ? <p className="mt-1 rounded-xl px-3 py-2.5 text-sm" style={{background:"var(--surface2)",border:"1px solid var(--line)",color:"var(--muted)"}}>
@@ -12026,7 +14348,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                   const signed=(n:number)=>(n>=0?"+":"−")+rm(Math.abs(n));
                   const rows:[string,string,boolean?][]=[
                     [game.age<=17?`Duit poket diterima (${f.incomeLabel})`
-                      :`Pendapatan (${f.incomeLabel})`,signed(f.income)],
+                      :`Pendapatan tahun lepas (jumlah diterima) · ${f.incomeLabel}`,signed(f.income)],
                     [game.age<=17?"Belanja duit poket":"Belanja","−"+rm(f.totalExpenses)],
                     ...Object.entries(f.expenses).filter(([,v])=>v>0)
                       .sort((a,b)=>b[1]-a[1]).map(([k,v]):[string,string,boolean]=>[k,"−"+rm(v),true]),
@@ -12037,7 +14359,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                     ...(f.assetBuy>0?[["Beli aset","−"+rm(f.assetBuy)] as [string,string]]:[]),
                     ...(f.assetSell>0?[["Jual aset",signed(f.assetSell)] as [string,string]]:[]),
                     ["Perubahan tunai tahun lepas",signed(f.cashChange)],
-                    ["Baki akhir",rm(f.cashEnd)],
+                    ["Baki akhir (penutup ringkasan tahun lepas)",rm(f.cashEnd)],
                   ];
                   return (<>
                     <ul className="mt-2 space-y-1.5 text-sm">
@@ -12048,6 +14370,11 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                           <b className="mono shrink-0">{v}</b>
                         </li>))}
                     </ul>
+                    {Math.round(game.cash)!==Math.round(f.cashEnd) && (
+                      <p className="mt-2 text-xs leading-relaxed" style={{color:"var(--muted)"}}>
+                        Baki Bank (semasa) sekarang {rm(Math.max(0,game.cash))} — berbeza sebab ada transaksi selepas ringkasan tahun lepas ditutup.
+                      </p>
+                    )}
                     {f.note && <p className="mt-2 text-xs leading-relaxed" style={{color:"var(--muted)"}}>{naturalText(f.note)}</p>}
                   </>); })()}
             <h3 className="mt-4 text-sm font-extrabold">Duit Masuk dan Keluar Terakhir</h3>
@@ -12068,10 +14395,12 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                 ? [["Nama",game.name],["Jantina",game.gender],["Umur",`${game.age} tahun`],
                    ["Tarikh lahir",game.birthDate||"—"],["Negeri lahir",game.state],
                    ["Asal keluarga",game.asalNama],["Latar keluarga",game.family],
-                   ["Sifat",(game.personality||[]).join(", ")||"—"],["Bakat",game.talent||"—"],
-                   ["Minat",(game.interests||[]).join(", ")||"—"],
-                   ["Pasangan",String(game.flags.nama_pasangan||"Tiada")],["Anak",String(game.childrenCount||0)],
-                   ["Sekolah / kelayakan",game.age<17&&!game.spm?displayStatus(game):game.qualification],
+                   ["Sifat",game.age<7?"Belum terserlah lagi":((game.personality||[]).join(", ")||"—")],
+                   ["Bakat",game.age<7?"Belum ditemui lagi":(game.talent||"—")],
+                   ["Minat",game.age<7?"Belum terserlah lagi":((game.interests||[]).join(", ")||"—")],
+                   ...(game.age>=18?[["Pasangan", String(game.flags.nama_pasangan||"Tiada")],
+                     ["Anak", String(game.childrenCount||0)]]:[]),
+                   ["Sekolah / kelayakan",qualificationLabel(game)],
                    ["Pekerjaan",game.job?game.job.title:displayStatus(game)],
                    ...(game.age>=7?[["Disiplin",String(game.stats.disiplin)]]:[]),
                    ...(game.age>=12?[["Reputasi",String(game.stats.reputasi)]]:[])]
@@ -12079,8 +14408,8 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                    ["Status",displayStatus(game)],
                    ...(game.studying?[["Pengajian",`${game.studying.label} · ${game.studying.yearsLeft} tahun lagi`]]:[]),
                    ...(game.spm?[["SPM",`${game.spm.category} · ${game.spm.credits} kredit · ${game.spm.cert?"dapat sijil":"tiada sijil"}`]]:[]),
-                   ["Kelayakan",game.age<17&&!game.spm?"Masih bersekolah":game.qualification],
-                   ...(game.job?[["Pekerjaan",game.job.title],["Gaji",`${rm(game.job.salary)}/tahun`]]:[]),
+                   ["Kelayakan",qualificationLabel(game)],
+                   ...(game.job?[["Pekerjaan",game.job.title],["Gaji semasa (kadar setahun)",`${rm(game.job.salary)} setahun`]]:[]),
                    ["Keluarga",`Mak ${game.mother.alive?`umur ${game.mother.age}`:"telah meninggal"} · Ayah ${game.father.alive?`umur ${game.father.age}`:"telah meninggal"}`],
                   ]).map(([k,v])=>(
                 <li key={k} className="flex justify-between gap-3 rounded-xl px-3 py-2.5" style={{background:"var(--surface2)",border:"1px solid var(--line)"}}>
@@ -12106,7 +14435,94 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
               {game.job.yearsExp<3 && <p className="mt-1 text-xs" style={{color:"var(--muted)"}}>Kerja dulu beberapa tahun, baru senang minta naik pangkat.</p>}
             </div>
           )}
-          {panel==="stage" && game.age>=18 && !game.job && !game.studying && !game.retired && (
+          {panel==="stage" && game.job && game.flags.ada_bisnes && !game.retired && !game.pending && !game.dead && (
+            <div className="mt-4">
+              <h3 className="text-sm font-extrabold">Perniagaan</h3>
+              <p className="mt-1 text-xs leading-relaxed" style={{color:"var(--muted)"}}>
+                Perniagaan sendiri sekarang bisnes sampingan — kerja tetap {game.job.title} jadi pendapatan utama.
+              </p>
+              <div className="mt-2 space-y-2">
+                <button onClick={()=>setGame(g=>g?careerAction(g,"fokus-bisnes-penuh"):g)}
+                  className="w-full rounded-2xl p-3 text-left text-sm font-extrabold text-white active:scale-[0.98]"
+                  style={{background:"var(--blue)"}}>
+                  Fokus Perniagaan Sepenuh Masa
+                  <span className="mt-0.5 block text-xs font-normal" style={{color:"rgba(255,255,255,0.85)"}}>
+                    Berhenti kerja tetap, status terus jadi Peniaga · Perniagaan sendiri. Tiada modal tambahan.
+                  </span>
+                </button>
+                <button onClick={()=>setBusinessCloseConfirm(true)}
+                  className="w-full rounded-2xl p-3 text-left text-sm font-extrabold active:scale-[0.98]"
+                  style={{background:"var(--surface2)",border:"1.5px solid var(--line)",color:"var(--danger)"}}>
+                  Tutup Perniagaan
+                  <span className="mt-0.5 block text-xs font-normal" style={{color:"var(--muted)"}}>
+                    Jual semula stok &amp; peralatan, dapat RM2,500. Kerja tetap kekal.
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+          {panel==="stage" && isBusinessPrimary(game) && (
+            <div className="mt-4">
+              <h3 className="text-sm font-extrabold">Perniagaan sendiri</h3>
+              <div className="mt-2 rounded-2xl p-3.5 text-sm leading-relaxed"
+                style={{background:"var(--surface2)",border:"1.5px solid var(--line)"}}>
+                Pendapatan kau ikut untung atau rugi perniagaan setiap tahun — ada tahun menjadi, ada tahun sempit. Belanja hidup tahunan ditolak daripada pendapatan itu.
+                {isBusinessSeeking(game) && (
+                  <span className="mt-1 block">
+                    Kau sedang cari kerja tetap sambil kekalkan bisnes — tiap tahun ada peluang tawaran kerja ikut kelayakan kau. Bisnes tetap jadi pendapatan utama sementara menunggu.
+                  </span>
+                )}
+              </div>
+              {!game.pending && !game.dead && (
+              <div className="mt-2 space-y-2">
+                {isBusinessSeeking(game) ? (
+                  <button onClick={()=>setGame(g=>g?careerAction(g,"bisnes-fokus-semula"):g)}
+                    className="w-full rounded-2xl p-3 text-left text-sm font-extrabold text-white active:scale-[0.98]"
+                    style={{background:"var(--blue)"}}>
+                    Fokus Bisnes Semula
+                    <span className="mt-0.5 block text-xs font-normal" style={{color:"rgba(255,255,255,0.85)"}}>
+                      Berhenti cari kerja tetap, status kembali Peniaga · Perniagaan sendiri.
+                    </span>
+                  </button>
+                ) : (
+                  <button onClick={()=>setGame(g=>g?careerAction(g,"bisnes-cari-kerja"):g)}
+                    className="w-full rounded-2xl p-3 text-left text-sm font-extrabold text-white active:scale-[0.98]"
+                    style={{background:"var(--blue)"}}>
+                    Cari Kerja Tetap (Kekalkan Bisnes)
+                    <span className="mt-0.5 block text-xs font-normal" style={{color:"rgba(255,255,255,0.85)"}}>
+                      Bisnes tidak ditutup — peluang tawaran kerja tiap tahun, status jadi Peniaga · Mencari kerja tetap.
+                    </span>
+                  </button>
+                )}
+                <button onClick={()=>setBusinessCloseConfirm(true)}
+                  className="w-full rounded-2xl p-3 text-left text-sm font-extrabold active:scale-[0.98]"
+                  style={{background:"var(--surface2)",border:"1.5px solid var(--line)",color:"var(--danger)"}}>
+                  Tutup Perniagaan
+                  <span className="mt-0.5 block text-xs font-normal" style={{color:"var(--muted)"}}>
+                    Jual semula stok &amp; peralatan, dapat RM2,500. Untung tahunan bisnes berhenti.
+                  </span>
+                </button>
+              </div>
+              )}
+            </div>
+          )}
+          {panel==="stage" && game.age>=18 && game.flags.ada_bisnes && !game.job
+            && !isBusinessPrimary(game) && !game.pending && !game.dead && (
+            <div className="mt-4">
+              <h3 className="text-sm font-extrabold">Perniagaan</h3>
+              <div className="mt-2 space-y-2">
+                <button onClick={()=>setBusinessCloseConfirm(true)}
+                  className="w-full rounded-2xl p-3 text-left text-sm font-extrabold active:scale-[0.98]"
+                  style={{background:"var(--surface2)",border:"1.5px solid var(--line)",color:"var(--danger)"}}>
+                  Tutup Perniagaan
+                  <span className="mt-0.5 block text-xs font-normal" style={{color:"var(--muted)"}}>
+                    Jual semula stok &amp; peralatan, dapat RM2,500. Untung tahunan bisnes berhenti.
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+          {panel==="stage" && game.age>=18 && !game.job && !game.studying && !game.retired && !isBusinessPrimary(game) && (
             <div className="mt-4">
               <h3 className="text-sm font-extrabold">Cara kau cari pendapatan sekarang</h3>
               <div className="mt-2 space-y-2">
@@ -12146,28 +14562,142 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
       </div>
       )}
 
+      {/* Mula perniagaan masa ada kerja tetap: pilih sampingan atau
+          fokus — modal ini pengesahan kos sekali, Batal tiada potongan. */}
+      {businessStartChoice && game.job && !game.flags.ada_bisnes && (
+        <div className="fadein fixed inset-0 z-[80] overflow-y-auto px-4 pb-8 pt-[max(1rem,var(--safe-area-inset-top))]"
+          style={{background:"rgba(10,22,40,0.72)",backdropFilter:"blur(3px)"}}>
+          <div className="flex min-h-full items-center justify-center">
+            <div role="dialog" aria-modal="true" aria-labelledby="tajuk-mula-bisnes"
+              className="pop w-full max-w-[420px] rounded-3xl bg-white p-5 shadow-2xl">
+              <h2 id="tajuk-mula-bisnes" className="text-lg font-extrabold">Mula Perniagaan</h2>
+              <p className="mt-2 text-sm leading-relaxed">
+                Kos modal {rm(ECON.modalBisnes)}. Baki Bank (semasa) sekarang {rm(Math.max(0,game.cash))},
+                baki selepas transaksi <b>{rm(game.cash-ECON.modalBisnes)}</b>.
+                Kau sedang bekerja sebagai {game.job.title} — pilih cara kau nak mulakan perniagaan ni.
+              </p>
+              <div className="mt-4 space-y-2">
+                <button onClick={()=>{setBusinessStartChoice(false);
+                    setGame(g=>g?careerAction(g,"bisnes-sampingan"):g);}}
+                  className="w-full rounded-2xl p-3.5 text-left text-[15px] font-extrabold text-white active:scale-[0.98]"
+                  style={{background:"var(--blue)"}}>
+                  Kekal Kerja, Bisnes Sampingan
+                  <span className="mt-0.5 block text-xs font-normal" style={{color:"rgba(255,255,255,0.85)"}}>
+                    Status kekal {game.job.title}. Boleh fokus sepenuh masa kemudian dari panel Kerja/Bisnes.
+                  </span>
+                </button>
+                <button onClick={()=>{setBusinessStartChoice(false);
+                    setGame(g=>g?careerAction(g,"bisnes-fokus"):g);}}
+                  className="w-full rounded-2xl p-3.5 text-left text-[15px] font-extrabold text-white active:scale-[0.98]"
+                  style={{background:"var(--emerald2)"}}>
+                  Berhenti Kerja, Fokus Bisnes
+                  <span className="mt-0.5 block text-xs font-normal" style={{color:"rgba(255,255,255,0.85)"}}>
+                    Status terus bertukar jadi Peniaga · Perniagaan sendiri.
+                  </span>
+                </button>
+                <button autoFocus onClick={()=>setBusinessStartChoice(false)}
+                  className="min-h-[44px] w-full rounded-2xl px-4 py-3.5 text-[15px] font-extrabold active:scale-[0.98]"
+                  style={{background:"#fff",border:"1.5px solid var(--line)",color:"var(--navy)"}}>
+                  Batal
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pengesahan tutup perniagaan — Batal tiada perubahan. */}
+      {businessCloseConfirm && game.flags.ada_bisnes && (
+        <div className="fadein fixed inset-0 z-[80] overflow-y-auto px-4 pb-8 pt-[max(1rem,var(--safe-area-inset-top))]"
+          style={{background:"rgba(10,22,40,0.72)",backdropFilter:"blur(3px)"}}>
+          <div className="flex min-h-full items-center justify-center">
+            <div role="dialog" aria-modal="true" aria-labelledby="tajuk-tutup-bisnes"
+              className="pop w-full max-w-[420px] rounded-3xl bg-white p-5 shadow-2xl">
+              <h2 id="tajuk-tutup-bisnes" className="text-lg font-extrabold">Tutup Perniagaan?</h2>
+              <p className="mt-2 text-sm leading-relaxed">
+                Stok dan peralatan yang tinggal akan dijual semula dan kau dapat <b>RM2,500</b>.
+                Untung atau rugi tahunan perniagaan akan berhenti lepas ni.
+                {game.job
+                  ? ` Kerja tetap sebagai ${game.job.title} kekal macam biasa.`
+                  : game.studying
+                  ? " Status pelajar kau kekal macam biasa."
+                  : game.retired
+                  ? " Status pencen kau kekal macam biasa."
+                  : " Lepas ni kau kembali pada kerja sambilan / gig dan boleh cari kerja tetap semula."}
+              </p>
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                <button autoFocus onClick={()=>setBusinessCloseConfirm(false)}
+                  className="min-h-[44px] flex-1 rounded-2xl px-4 py-3.5 text-[15px] font-extrabold active:scale-[0.98]"
+                  style={{background:"#fff",border:"1.5px solid var(--line)",color:"var(--navy)"}}>
+                  Batal
+                </button>
+                <button onClick={()=>{setBusinessCloseConfirm(false);
+                    setGame(g=>g?careerAction(g,"tutup-bisnes"):g);}}
+                  className="min-h-[44px] flex-1 rounded-2xl px-4 py-3.5 text-[15px] font-extrabold text-white shadow-md active:scale-[0.98]"
+                  style={{background:"var(--danger)"}}>
+                  Ya, Tutup Perniagaan
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ISU-02: pengesahan tamatkan hidup semasa — modal responsif,
+          Batal fokus lalai. */}
+      {confirmReset && (
+        <div className="fadein fixed inset-0 z-[80] overflow-y-auto px-4 pb-8 pt-[max(1rem,var(--safe-area-inset-top))]"
+          style={{background:"rgba(10,22,40,0.72)",backdropFilter:"blur(3px)"}}>
+          <div className="flex min-h-full items-center justify-center">
+            <div role="dialog" aria-modal="true" aria-labelledby="tajuk-tamat-hidup"
+              className="pop w-full max-w-[420px] rounded-3xl bg-white p-5 shadow-2xl">
+              <h2 id="tajuk-tamat-hidup" className="text-lg font-extrabold">Tamatkan hidup semasa?</h2>
+              <p className="mt-2 text-sm leading-relaxed">
+                Hidup semasa <b className="[overflow-wrap:anywhere]">{game.name}</b> (umur {game.age} tahun)
+                akan ditamatkan dan diganti dengan hidup baharu.
+                Hidup semasa tidak boleh disambung semula selepas ini.
+              </p>
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                <button autoFocus onClick={()=>setConfirmReset(false)}
+                  className="min-h-[44px] flex-1 rounded-2xl px-4 py-3.5 text-[15px] font-extrabold active:scale-[0.98]"
+                  style={{background:"#fff",border:"1.5px solid var(--line)",color:"var(--navy)"}}>
+                  Batal, Kekalkan Hidup Semasa
+                </button>
+                <button onClick={resetLife}
+                  className="min-h-[44px] flex-1 rounded-2xl px-4 py-3.5 text-[15px] font-extrabold text-white shadow-md active:scale-[0.98]"
+                  style={{background:"var(--danger)"}}>
+                  Ya, Tamatkan Hidup Ini
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* menu hamburger */}
       {menuOpen && (
       <div className="fadein fixed inset-0 z-40 overflow-y-auto px-4 pb-8 pt-[max(1rem,var(--safe-area-inset-top))]" style={{background:"rgba(10,22,40,0.66)"}}>
        <div className="flex min-h-full items-start justify-center">
-        <div className="pop w-full max-w-[448px] rounded-3xl bg-white p-5 shadow-2xl">
+        <div role="dialog" aria-modal="true" aria-label="Menu HidupKuMY" className="pop w-full max-w-[448px] rounded-3xl bg-white p-5 shadow-2xl">
           <div className="flex items-center justify-between gap-3">
-            <p className="text-lg font-extrabold" style={{color:"var(--navy)"}}>Hidup<span style={{color:"var(--gold)"}}>Ku</span> MY</p>
-            <button onClick={()=>setMenuOpen(false)} aria-label="Tutup menu" className="flex h-9 w-9 items-center justify-center rounded-full active:scale-95" style={{background:"var(--surface2)",border:"1.5px solid var(--line)"}}><X size={18}/></button>
+            <p className="min-w-0 text-lg font-extrabold" style={{color:"var(--navy)"}}>HidupKuMY</p>
+            <button onClick={()=>setMenuOpen(false)} aria-label="Tutup menu" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full active:scale-95" style={{background:"var(--surface2)",border:"1.5px solid var(--line)"}}><X size={18}/></button>
           </div>
           {saveNote && <p className="mt-1 text-xs" style={{color:"var(--muted)"}}>{naturalText(saveNote)}</p>}
           <div className="mt-4 space-y-2">
             <button onClick={()=>{setMenuOpen(false); setShowMemory(true);}}
-              className="flex w-full items-center gap-2 rounded-2xl p-3.5 text-left text-[15px] font-extrabold text-white active:scale-[0.98]" style={{background:"var(--blue)"}}>
+              className="flex min-h-[44px] w-full items-center gap-2 rounded-2xl p-3.5 text-left text-[15px] font-extrabold text-white active:scale-[0.98]" style={{background:"var(--blue)"}}>
               <Brain size={18}/> Kenangan
             </button>
+            {DEBUG_QA && (
             <button onClick={()=>{setMenuOpen(false); setShowMemory(true);}}
-              className="flex w-full items-center gap-2 rounded-2xl p-3.5 text-left text-[15px] font-extrabold active:scale-[0.98]"
+              className="flex min-h-[44px] w-full items-center gap-2 rounded-2xl p-3.5 text-left text-[15px] font-extrabold active:scale-[0.98]"
               style={{background:"var(--surface2)",border:"1.5px solid var(--line)",color:"var(--ink)"}}>
               <Play size={18}/> Semak Permainan
             </button>
+            )}
             <button onClick={()=>{setMenuOpen(false); setConfirmReset(true);}}
-              className="flex w-full items-center gap-2 rounded-2xl p-3.5 text-left text-[15px] font-extrabold active:scale-[0.98]"
+              className="flex min-h-[44px] w-full items-center gap-2 rounded-2xl p-3.5 text-left text-[15px] font-extrabold active:scale-[0.98]"
               style={{background:"var(--surface2)",border:"1.5px solid var(--line)",color:"var(--danger)"}}>
               <RotateCcw size={18}/> Hidup Baharu
             </button>
@@ -12177,37 +14707,39 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
       </div>
       )}
 
-      {/* tutorial hidup baharu (umur 0 sahaja) */}
+      {/* ISU-03: tutorial umur 0 — kad arahan stabil responsif,
+          highlight ring CSS pada sasaran sebenar, butang sasaran
+          tidak terhalang (kad pointer-events sahaja pada kad). */}
       {tutorialStep!==null && (
-      <div className="fadein absolute inset-0 z-30" style={{background:"rgba(8,18,34,0.62)"}}>
-        <div className="pointer-events-none absolute rounded-2xl"
-          style={tutorialStep===0
-            ? {top:56,left:6,right:6,height:150,border:"3px solid var(--gold)",boxShadow:"0 0 0 4px rgba(242,183,5,0.35)"}
-            : tutorialStep===1
-            ? {bottom:"calc(2px + env(safe-area-inset-bottom, 0px))",left:6,right:6,height:150,border:"3px solid var(--gold)",boxShadow:"0 0 0 4px rgba(242,183,5,0.35)"}
-            : {bottom:"calc(126px + env(safe-area-inset-bottom, 0px))",left:"50%",width:112,height:112,transform:"translateX(-50%)",borderRadius:999,border:"3px solid #ff5a4e",boxShadow:"0 0 0 4px rgba(255,90,78,0.35)"}}/>
-        <div className="absolute left-0 right-0 text-center"
-          style={{top:tutorialStep===0?"46%":tutorialStep===1?"30%":"24%",
-            paddingLeft:"max(1.5rem, env(safe-area-inset-left, 0px))",
-            paddingRight:"max(1.5rem, env(safe-area-inset-right, 0px))"}}>
-          <p className="text-[clamp(1.15rem,5.5vw,1.45rem)] font-extrabold leading-snug" style={{color:"var(--gold)",textShadow:"0 2px 10px rgba(0,0,0,0.6)"}}>
-            {tutorialStep===0 && "Hidup baharu kau bermula. Ini cerita hidup kau, setiap tahun akan ditulis di sini."}
-            {tutorialStep===1 && `Kau ${game.stats.kebahagiaan>=60?"ceria":game.stats.kebahagiaan>=40?"okay je":"agak muram"} dan ${game.stats.kesihatan>=60?"sihat":"kurang sihat"}. Itu dua benda yang paling penting masa bayi — yang lain akan terbentuk bila kau membesar.`}
-            {tutorialStep===2 && "Tekan Umur untuk membesar setahun. Buat pilihan sepanjang jalan dan tengok hidup kau jadi apa."}
+      <div className={`pointer-events-none absolute inset-0 z-30 flex justify-center px-4 ${tutorialStep===2?"items-start pt-[8.5rem]":"items-end pb-[calc(15.75rem+env(safe-area-inset-bottom,0px))] lg:pb-[6.5rem]"}`}>
+        <div role="dialog" aria-label={`Tutorial langkah ${tutorialStep+1} daripada 3`}
+          className="pop pointer-events-auto w-full max-w-[420px] rounded-3xl p-5 text-center shadow-2xl"
+          style={{background:"rgba(11,79,58,0.97)",border:"2px solid var(--gold)"}}>
+          <p className="mono text-[12px] font-bold tracking-widest" style={{color:"var(--gold)"}}>
+            Langkah {tutorialStep+1}/3
           </p>
-          <div className="mt-5 flex items-center justify-center gap-3">
+          <p className="mt-2 text-[clamp(1.05rem,5vw,1.3rem)] font-extrabold leading-snug text-white">
+            {tutorialStep===0 && "Hidup baharu kau bermula. Ini cerita hidup kau — setiap tahun akan ditulis di sini."}
+            {tutorialStep===1 && `Kau ${game.stats.kebahagiaan>=60?"ceria":game.stats.kebahagiaan>=40?"okay je":"agak muram"} dan ${game.stats.kesihatan>=60?"sihat":"kurang sihat"}. Itu dua benda paling penting masa bayi — yang lain terbentuk bila kau membesar.`}
+            {tutorialStep===2 && "Tekan butang + Umur yang berlingkar emas untuk membesar setahun."}
+          </p>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            <button onClick={()=>setTutorialStep(Math.max(0,tutorialStep-1))} disabled={tutorialStep===0}
+              className="min-h-[44px] rounded-full px-4 py-3 text-sm font-extrabold text-white active:scale-95 disabled:opacity-40"
+              style={{background:"rgba(255,255,255,0.18)",border:"1.5px solid rgba(255,255,255,0.55)"}}>
+              Kembali
+            </button>
             <button onClick={finishTutorial}
-              className="rounded-full px-5 py-3 text-sm font-extrabold text-white active:scale-95"
-              style={{background:"rgba(255,255,255,0.22)",border:"1.5px solid rgba(255,255,255,0.6)"}}>
+              className="min-h-[44px] rounded-full px-4 py-3 text-sm font-extrabold text-white active:scale-95"
+              style={{background:"rgba(255,255,255,0.18)",border:"1.5px solid rgba(255,255,255,0.55)"}}>
               Langkau
             </button>
             <button onClick={()=>tutorialStep>=2?finishTutorial():setTutorialStep(tutorialStep+1)}
-              className="rounded-full px-6 py-3 text-sm font-extrabold text-white shadow-lg active:scale-95"
+              className="min-h-[44px] rounded-full px-6 py-3 text-sm font-extrabold text-white shadow-lg active:scale-95"
               style={{background:"var(--green-btn)"}}>
               {tutorialStep>=2?"Mula Hidup":"Seterusnya"}
             </button>
           </div>
-          <p className="mono mt-3 text-[11px] font-bold tracking-widest text-white/80">{tutorialStep+1} / 3</p>
         </div>
       </div>
       )}
@@ -12362,10 +14894,10 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h2 className="flex items-center gap-2 text-lg font-extrabold"><Brain size={20} style={{color:"var(--emerald)"}}/> Kenangan</h2>
-                  <p className="text-xs" style={{color:"var(--muted)"}}>Rekod hidup kau dan semakan permainan, semua dalam bahasa biasa. Versi 3.0.1.</p>
+                  <p className="text-xs" style={{color:"var(--muted)"}}>Rekod hidup kau setakat umur {game.age} tahun. HidupKuMY {APP_VERSION}.</p>
                 </div>
-                <button onClick={()=>setShowMemory(false)} aria-label="Tutup"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full active:scale-95"
+                <button onClick={()=>setShowMemory(false)} aria-label="Tutup Kenangan"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full active:scale-95"
                   style={{background:"var(--surface2)",border:"1.5px solid var(--line)"}}>
                   <X size={18}/>
                 </button>
@@ -12386,42 +14918,54 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
 
               <div className="mt-4 rounded-2xl p-4" style={{background:"#0b4f3a",color:"#fff"}}>
                 <p className="text-[10px] font-bold tracking-[0.2em]" style={{color:"var(--gold)"}}>KISAH KAWAN & HUTANG</p>
-                <p className="mt-1 text-sm font-bold leading-relaxed">{naturalText(game.arcStage)}</p>
-                <p className="mt-2 text-xs text-white/80">
-                  Sifat {game.friend.name}: <b style={{color:"var(--gold)"}}>{game.friendTrait}</b> — {TRAIT_DESC[game.friendTrait]}
-                </p>
-                <p className="mt-1 text-xs text-white/80">Asal nama keluarga: <b style={{color:"var(--gold)"}}>{game.asalNama}</b></p>
+                {!friendIntroduced(game)
+                  ? <p className="mt-1 text-sm font-bold leading-relaxed">Belum bermula — kawan rapat belum diperkenalkan lagi.</p>
+                  : <>
+                      <p className="mt-1 text-sm font-bold leading-relaxed">{naturalText(revealedTraitsFor(game).includes(game.friendTrait) ? game.arcStage : String(game.arcStage||"").split(game.friendTrait).join("sifat dia"))}</p>
+                      <p className="mt-2 text-xs text-white/80">
+                        {revealedTraitsFor(game).includes(game.friendTrait)
+                          ? <>Sifat {game.friend.name}: <b style={{color:"var(--gold)"}}>{game.friendTrait}</b> — {TRAIT_DESC[game.friendTrait]}</>
+                          : <>Sifat {game.friend.name} belum terbongkar — perhati cara dia bertindak dalam cerita.</>}
+                      </p>
+                    </>}
               </div>
 
               <h3 className="mt-5 text-sm font-extrabold">Sekolah dan Kelayakan</h3>
               <ul className="mt-2 space-y-1.5 text-sm">
                 {[
-                  ["Kategori SPM", game.spm?game.spm.category:"Belum diambil"],
-                  ["Sijil SPM", game.spm?(game.spm.cert?"Dapat sijil":"Tiada sijil"):"—"],
-                  ["Bilangan kredit", game.spm?String(game.spm.credits):"—"],
-                  ["Percubaan SPM", game.spm?`${game.spm.attempts}/2`:"0/2"],
-                  ["Kelayakan semasa", (!game.spm && game.age<17) ? "Belum ada (masih bersekolah)" : game.qualification],
+                  ...((game.age>=13||game.spm)?[
+                    ["Kategori SPM", game.spm?game.spm.category:"Belum diambil"],
+                    ["Sijil SPM", game.spm?(game.spm.cert?"Dapat sijil":"Tiada sijil"):"—"],
+                    ["Bilangan kredit", game.spm?String(game.spm.credits):"—"],
+                    ["Percubaan SPM", game.spm?`${game.spm.attempts}/2`:"0/2"],
+                  ]:[]),
+                  ["Kelayakan semasa", qualificationLabel(game)],
                   ["Status pendidikan/kerja", game.studying?`${game.studying.label} · ${game.studying.yearsLeft} tahun lagi`:game.status],
-                  ["Pengalaman kerja", game.job?`${game.job.yearsExp} tahun`:"—"],
+                  ...((game.age>=13||game.spm)?[
+                    ["Pengalaman kerja", game.job?`${game.job.yearsExp} tahun`:"—"],
+                  ]:[]),
                 ].map(([k,v])=>(
                   <li key={k} className="flex justify-between gap-3 rounded-xl px-3 py-2" style={{background:"var(--surface2)",border:"1px solid var(--line)"}}>
                     <span>{k}</span><b className="text-right [overflow-wrap:anywhere]">{v}</b>
                   </li>
                 ))}
               </ul>
-              <p className="mt-2 rounded-xl px-3 py-2 text-xs leading-relaxed" style={{background:"var(--gold-soft)",color:"#5c4a12"}}>
-                {naturalText(eligibilityText(game))}
-              </p>
+              {(game.age>=13||game.spm) && (
+                <p className="mt-2 rounded-xl px-3 py-2 text-xs leading-relaxed" style={{background:"var(--gold-soft)",color:"#5c4a12"}}>
+                  {naturalText(eligibilityText(game))}
+                </p>
+              )}
 
               <h3 className="mt-5 text-sm font-extrabold">Duit Kau</h3>
               <ul className="mt-2 space-y-1.5 text-sm">
                 {[
-                  ["Baki Bank / tunai", rm(Math.max(0,game.cash))],
+                  ["Baki Bank (semasa)", rm(Math.max(0,game.cash))],
+                  ...(game.job?[["Gaji semasa (kadar setahun)", `${rm(game.job.salary)} setahun`]]:[]),
                   ["Hutang PTPTN", game.tookPtptn ? rm(game.ptptn) : "Tidak ambil PTPTN"],
                   ["Hutang Keluarga", rm(game.debtFamily||0)],
                   ["KWSP", game.kwsp>0 ? rm(game.kwsp) : "Belum ada"],
-                  ["Tahun tiada kerja tetap", String(game.unemployedYears||0)],
-                  ["Cara cari duit sekarang", game.financeMode==="cari"?"Cari kerja tetap":game.financeMode==="rehat"?"Rehat / jaga keluarga":"Kerja sambilan / gig"],
+                  ...(enteredWorkforce(game)?[["Tahun tiada kerja tetap", String(game.unemployedYears||0)]]:[]),
+                  ["Cara cari duit sekarang", moneyWayLabel(game)],
                 ].map(([k,v])=>(
                   <li key={k} className="flex justify-between gap-3 rounded-xl px-3 py-2" style={{background:"var(--surface2)",border:"1px solid var(--line)"}}>
                     <span>{k}</span><b className="text-right [overflow-wrap:anywhere]">{v}</b>
@@ -12431,7 +14975,8 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
               <h3 className="mt-5 text-sm font-extrabold">Orang Paling Rapat</h3>
               <ul className="mt-2 space-y-1.5 text-sm">
                 {[
-                  ["Mak", game.mother], ["Ayah", game.father], ["Kawan rapat", game.friend],
+                  ["Mak", game.mother], ["Ayah", game.father],
+                  ...(friendIntroduced(game)?[["Kawan rapat", game.friend]]:[]),
                 ].map(([label,p]:any)=>(
                   <li key={label} className="flex justify-between gap-3 rounded-xl px-3 py-2" style={{background:"var(--surface2)",border:"1px solid var(--line)"}}>
                     <span>{label}: {p.name}</span>
@@ -12439,23 +14984,21 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                   </li>
                 ))}
               </ul>
-              <h3 className="mt-5 text-sm font-extrabold">Peristiwa Akan Datang</h3>
-              {game.scheduled.length===0 && game.eventQueue.length===0
-                ? <p className="mt-1 text-sm" style={{color:"var(--muted)"}}>Tiada yang tertentu. Hidup tetap ada kejutan.</p>
+              {/* ISU-01: Kenangan hanya peristiwa telah berlaku
+                  (event.age <= umur semasa) — tiada spoiler masa depan. */}
+              <h3 className="mt-5 text-sm font-extrabold">Peristiwa yang Telah Berlaku</h3>
+              {game.timeline.filter(e=>e.age<=game.age).length===0
+                ? <p className="mt-1 text-sm" style={{color:"var(--muted)"}}>Belum ada lagi setakat ini.</p>
                 : <ul className="mt-2 space-y-1.5">
-                    {game.eventQueue.map((id,i)=>(
-                      <li key={"q"+i} className="flex justify-between gap-3 rounded-xl px-3 py-2 text-sm" style={{background:"var(--gold-soft)",border:"1px solid var(--line)"}}>
-                        <span>{naturalText(SCHEDULE_LABELS[id]||id)}</span><b className="shrink-0">tidak lama lagi</b>
-                      </li>
-                    ))}
-                    {[...game.scheduled].sort((a,b)=>a.age-b.age).map((s,i)=>(
-                      <li key={i} className="flex justify-between gap-3 rounded-xl px-3 py-2 text-sm" style={{background:"var(--surface2)",border:"1px solid var(--line)"}}>
-                        <span>{naturalText(SCHEDULE_LABELS[s.id]||s.id)}</span>
-                        <b className="shrink-0">umur {s.age}</b>
+                    {game.timeline.filter(e=>e.age<=game.age).slice(0,12).map((e,i)=>(
+                      <li key={i} className="rounded-xl px-3 py-2 text-sm" style={{background:"var(--surface2)",border:"1px solid var(--line)"}}>
+                        <b>Umur {e.age} · {naturalText(e.title)}</b>
+                        <span className="mt-0.5 block leading-relaxed [overflow-wrap:anywhere]" style={{color:"var(--muted)"}}>{naturalText(e.text)}</span>
                       </li>
                     ))}
                   </ul>}
 
+              {DEBUG_QA && (<>
               <h3 className="mt-5 text-sm font-extrabold">Semak Permainan</h3>
               <p className="mt-1 text-xs leading-relaxed" style={{color:"var(--muted)"}}>
                 Semakan ini hanya jalan bila kau tekan butang. Orang rapat {(game.npcs||[]).filter(n=>n.tier==="A"&&npcActive(n)).length} orang,
@@ -12576,15 +15119,16 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                   </ul>
                 </div>
               )}
+              </>)}
 
               <h3 className="mt-5 text-sm font-extrabold">Perkara yang Diingati</h3>
-              {Object.keys(game.flags).length===0
-                ? <p className="mt-1 text-sm" style={{color:"var(--muted)"}}>Belum ada. Buat pilihan besar dulu — contohnya umur 19 nanti.</p>
+              {friendlyFlagEntries(game).length===0
+                ? <p className="mt-1 text-sm" style={{color:"var(--muted)"}}>Belum ada lagi setakat ini.</p>
                 : <ul className="mt-2 space-y-1.5">
-                    {Object.entries(game.flags).map(([k,v])=>(
-                      <li key={k} className="flex justify-between gap-3 rounded-xl px-3 py-2 text-sm" style={{background:"var(--surface2)",border:"1px solid var(--line)"}}>
-                        <span>{naturalText(FLAG_LABELS[k]||"Perkara lain")}</span>
-                        <b className="shrink-0 text-right [overflow-wrap:anywhere]">{naturalText(String(v)==="true"?"ya":String(v)==="false"?"tidak":String(v))}</b>
+                    {friendlyFlagEntries(game).map(([label,value])=>(
+                      <li key={label} className="flex justify-between gap-3 rounded-xl px-3 py-2 text-sm" style={{background:"var(--surface2)",border:"1px solid var(--line)"}}>
+                        <span>{naturalText(label)}</span>
+                        <b className="shrink-0 text-right [overflow-wrap:anywhere]">{value}</b>
                       </li>
                     ))}
                   </ul>}
@@ -12598,7 +15142,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
           </div>
         </div>
       )}
-    </div>, true
+    </div>, true, true
   );
 }
 
@@ -12609,7 +15153,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
 function StoryLog({game, logRef, onOpenDeathCard}:
   {game:Game; logRef?:any; onOpenDeathCard?:()=>void}) {
   const groups = new Map<number,{text:string;death:boolean}[]>();
-  for (const e of [...game.timeline].reverse()) {
+  for (const e of [...game.timeline].filter(entry=>entry.age<=game.age).reverse()) {
     if (e.title==="Tahun yang senyap") continue; /* pengisi lama — jangan tunjuk */
     const text = naturalText(e.text.replace(/^Umur \d+\.\s*/,"").trim());
     if (!text) continue;
@@ -12653,10 +15197,15 @@ export default function App() {
   const [epoch, setEpoch] = useState(0);
   const [skipSave, setSkipSave] = useState(false);
   useEffect(()=>{
-    document.title = "hidupku MY";
+    document.title = "HidupKuMY";
     let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (!link) { link = document.createElement("link"); document.head.appendChild(link); }
     link.rel = "icon"; link.type = "image/png"; link.href = logoUrl;
+    /* ISU-04: logo terbenam sedia ada untuk apple-touch-icon —
+       tiada rujukan fail ikon luaran yang tidak wujud. */
+    let apple = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+    if (!apple) { apple = document.createElement("link"); document.head.appendChild(apple); }
+    apple.rel = "apple-touch-icon"; apple.href = logoUrl;
     /* theme-color sama dengan bahagian atas header hijau gelap
        (#073d2c), supaya jalur status bar tidak jadi hijau terang
        berasingan. viewport-fit=cover + status bar lut sinar iOS
