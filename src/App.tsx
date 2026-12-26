@@ -10,7 +10,7 @@ import { PACK_BEATS } from "./storyPack";
 import { PACK_POPUPS, PACK_ARCS, parseEffCode } from "./storyPack2";
 import { CONTEXT_BEATS, roadExposure, roadOutcome } from "./storyPack3";
 
-const APP_VERSION = "3.3.2";
+const APP_VERSION = "3.3.3";
 /* ISU-01: QA hanya muncul dengan ?debug=1 — UI awam tiada menu,
    nombor semakan atau butang semakan QA secara lalai. */
 const DEBUG_QA = typeof window!=="undefined"
@@ -11781,17 +11781,137 @@ function canSurprise(ev:PendingEvent):boolean {
       ||c.eff.flags?.ada_kereta||c.eff.flags?.ada_bisnes)) return false;
   return ev.choices.length>1;
 }
-function eventIcon(cat:string):string {
-  const c = cat.toLowerCase();
-  if (c.includes("sekolah")||c.includes("spm")||c.includes("pendidikan")) return "🎓";
+/* Icon popup ikut TAJUK dahulu, kemudian ISI, kategori fallback
+   terakhir. Bintang hanya menang/anugerah, hati hanya cinta/
+   pasangan/jantung, handshake hanya perjanjian/kerjasama —
+   tiada satu pun jadi default generik. Peraturan [regex, emoji,
+   kuat]: yang "kuat" (benda konkrit) turut disemak dalam isi
+   bila tajuk tiada kata kunci; yang lain tajuk sahaja supaya
+   sebutan sampingan dalam isi tidak rampas icon. */
+const EVENT_ICON_RULES:[RegExp,string,boolean?][] = [
+  [/jatuh cinta|putus cinta|putus tunang|berpisah|bercerai|perceraian/,"💔",true],
+  [/sakit hati|gaduh|bertengkar|pergaduhan|\bmarah\b|dimarahi|salah faham|cemburu|konflik|ejek|buli|merajuk|terasa hati|bergaduh/,"💢",true],
+  [/kemalangan|langgar|terjatuh|\bjatuh\b|cedera|lebam|\bluka\b|patah tulang|terseliuh|terhantuk/,"🩹",true],
+  [/ambulans/,"🚑",true],
+  [/hospital|klinik|\bwad\b|doktor|jururawat|pembedahan/,"🏥",true],
+  [/\bsakit\b|demam|batuk|pening|muntah|selsema|alahan|kurang sihat|tak sihat/,"🤒",true],
+  [/gigi/,"🦷"],
+  [/jantung/,"❤️",true],
+  [/meninggal|kematian|jenazah|pengkebumian|kubur/,"🕊️",true],
+  [/kebakaran|terbakar|\bapi\b/,"🔥",true],
+  [/blackout|elektrik (putus|padam)|lampu padam|tiada elektrik|gelap gelita/,"🔦",true],
+  [/banjir|air naik/,"🌊",true],
+  [/ribut|petir|guruh/,"⛈️",true],
+  [/jerebu|berasap/,"🌫️",true],
+  [/hujan/,"🌧️",true],
+  [/panas terik|kemarau/,"☀️",true],
+  [/kucing/,"🐱",true],[/anjing/,"🐶",true],[/burung/,"🐦",true],
+  [/monyet/,"🐒",true],[/\bikan\b/,"🐟",true],[/ayam/,"🐔",true],
+  [/kambing/,"🐐",true],[/\bular\b/,"🐍",true],[/nyamuk/,"🦟",true],
+  [/lebah/,"🐝",true],[/kupu-kupu/,"🦋",true],[/lembu/,"🐄",true],
+  [/perjanjian|persetujuan|kerjasama|tandatangan|kontrak|berjabat/,"🤝",true],
+  [/berbaik|minta maaf|maafkan|berdamai|bermaaf/,"🫂",true],
+  [/anugerah/,"⭐",true],
+  [/\bmenang\b|juara|pingat|trofi|kejohanan/,"🏆",true],
+  [/viral|media sosial|group chat|tiktok|instagram/,"📱",true],
+  [/mengandung|hamil/,"🤰",true],
+  [/bayi|anak lahir|bersalin|kelahiran/,"👶",true],
+  [/kahwin|tunang|cincin|nikah|perkahwinan/,"💍",true],
+  [/cinta|kekasih|pasangan|\bcrush\b|jatuh hati|bercinta|kawan istimewa|orang istimewa/,"❤️",true],
+  [/hari jadi|hari lahir/,"🎂",true],
+  [/hadiah/,"🎁",true],
+  [/kenduri|jamuan|rumah terbuka|makan ramai/,"🍛",true],
+  [/masak|resipi/,"🍳"],
+  [/kopi|teh tarik|lepak minum|mamak/,"🧋"],
+  [/hilang kerja|dibuang kerja|kena buang|syarikat tutup|berhenti kerja|dibuang|hilang suara/,"📦",true],
+  [/(dompet|barang|buku|telefon|kunci|pemadam|bekas air|beg)[^.]{0,24}hilang|hilang[^.]{0,24}(dompet|barang|buku|telefon|kunci)|tercicir|cari barang|barang hilang/,"🔍",true],
+  [/dompet/,"👛"],
+  [/pinjam|hutang|tunggakan/,"💸",true],
+  [/\bgaji\b|bonus|duit masuk|elaun|biasiswa/,"💵",true],
+  [/\bbil\b|resit|cukai/,"🧾",true],
+  [/tabung|simpanan|kwsp/,"🏦"],
+  [/pelaburan|saham|skim/,"📊"],
+  [/naik pangkat|prestasi|promosi/,"📈",true],
+  [/bisnes|perniagaan|\bkedai\b|gerai|jualan|pelanggan|tapak niaga/,"🏪"],
+  [/temuduga|interview|tawaran kerja|kerja baharu|pejabat|\bbos\b|rakan sekerja|mesyuarat|\bkerja\b|kerjaya/,"💼"],
+  [/graduasi|tamat pengajian|\blulus\b/,"🎓",true],
+  [/peperiksaan|\bujian\b|\bspm\b|\bstpm\b|markah|keputusan|sekolah|\bkelas\b|cikgu|pensyarah/,"📝"],
+  [/perpustakaan|\bbuku\b|belajar|membaca|kursus|latihan|tadika|kuliah/,"📚"],
+  [/kereta api|\btren\b|\blrt\b|\bmrt\b|\bktm\b/,"🚆",true],
+  [/kapal terbang|penerbangan|lapangan terbang/,"✈️",true],
+  [/basikal/,"🚲",true],
+  [/\bbas\b/,"🚌",true],
+  [/motor/,"🏍️",true],
+  [/kereta/,"🚗",true],
+  [/perahu|\bbot\b|kapal/,"⛵",true],
+  [/balik kampung|bercuti|perjalanan|melancong/,"🧳"],
+  [/paip|bocor|baiki rumah|tukang baiki/,"🔧",true],
+  [/deposit rumah|\bsewa\b|kunci rumah|tuan rumah/,"🔑"],
+  [/pindah rumah|rumah baharu|beli rumah|\brumah\b/,"🏠"],
+  [/telefon|skrin pecah|skrin retak/,"📱",true],
+  [/komputer|laptop|internet|aplikasi|online/,"💻",true],
+  [/polis|saman/,"🚔",true],
+  [/mahkamah|peguam|undang-undang/,"⚖️",true],
+  [/pilihan raya|mengundi|\bundi\b/,"🗳️",true],
+  [/lesen/,"🪪"],
+  [/pencen|bersara/,"🌅"],
+  [/bola|futsal/,"⚽",true],
+  [/badminton/,"🏸",true],
+  [/\bgym\b|senaman|angkat berat/,"🏋️",true],
+  [/lumba lari|maraton|berlari|\blari\b/,"🏃",true],
+  [/berenang|renang/,"🏊",true],
+  [/sukan|pertandingan/,"🏅"],
+  [/pantai|\blaut\b/,"🏖️",true],
+  [/gunung|bukit|mendaki/,"⛰️",true],
+  [/sungai|tasik/,"🏞️",true],
+  [/hutan/,"🌲",true],
+  [/pokok|taman|kebun|berkebun|berbuah/,"🌳"],
+  [/bunga/,"🌸"],
+  [/menangis|sedih/,"😢"],
+  [/malu|segan|tersasul/,"😳"],
+  [/bosan|mengantuk/,"🥱"],
+  [/terkejut|plot twist/,"😲"],
+  [/bertuah|nasib baik/,"🍀"],
+  [/nasib malang/,"🌧️"],
+  [/takut|seram|hantu/,"👻"],
+  [/gelak|lawak/,"😂"],
+  [/kantin|restoran|\bmakan\b|lapar|makanan|bekal/,"🍽️"],
+  [/majlis|sambutan|perayaan|\braya\b/,"🎉"],
+  [/\bduit\b|\bwang\b|belanja|\bkos\b|harga/,"💰"],
+  [/\banak\b/,"🧒"],
+  [/\bkawan\b|persahabatan/,"👥"],
+  [/\bmak\b|\bayah\b|keluarga|adik|kakak|abang|sepupu|datuk|nenek/,"🏠"],
+];
+function eventIcon(ev:PendingEvent):string {
+  const title = String(ev.title||"").toLowerCase();
+  for (const [re,icon] of EVENT_ICON_RULES)
+    if (re.test(title)) return icon;
+  const text = String(ev.text||"").toLowerCase();
+  for (const [re,icon,strong] of EVENT_ICON_RULES)
+    if (strong && re.test(text)) return icon;
+  const c = String(ev.category||"").toLowerCase();
+  if (c.includes("cinta")||c.includes("pasangan")) return "❤️";
+  if (c.includes("kesihatan")) return "🩺";
+  if (c.includes("kawan")||c.includes("persahabatan")) return "👥";
+  if (c.includes("alam")) return "🌳";
+  if (c.includes("anak")) return "🧒";
   if (c.includes("keluarga")) return "🏠";
-  if (c.includes("kawan")) return "🤝";
+  if (c.includes("sekolah")||c.includes("spm")) return "📝";
+  if (c.includes("pendidikan")) return "📚";
   if (c.includes("kerja")||c.includes("kerjaya")) return "💼";
   if (c.includes("kewangan")) return "💰";
-  if (c.includes("kesihatan")) return "❤️";
   if (c.includes("kanak")) return "🧸";
+  if (c.includes("teknologi")) return "💻";
+  if (c.includes("komuniti")) return "🏘️";
   if (c.includes("sosial")) return "🎉";
-  return "⭐";
+  if (c.includes("budaya")) return "🎭";
+  if (c.includes("bakat")) return "🎨";
+  if (c.includes("kebaikan")) return "🌱";
+  if (c.includes("ingatan")) return "📷";
+  if (c.includes("pencapaian")) return "🏅";
+  if (c.includes("tempat")) return "📍";
+  if (c.includes("personaliti")) return "💭";
+  return "💬";
 }
 
 /* ================= SISTEM PASANGAN (3.3.2) =================
@@ -13352,7 +13472,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
           </ol>
         </div>
         <footer className="mt-6 pb-2 text-center">
-          <p className="text-sm font-extrabold" style={{color:"var(--navy)"}}>HidupKuMY {APP_VERSION}</p>
+          <p className="text-sm font-extrabold" style={{color:"var(--navy)"}}>HidupKuMY · Versi {APP_VERSION}</p>
           <p className="mx-auto mt-1 max-w-[340px] text-xs leading-relaxed" style={{color:"var(--muted)"}}>
             Kemajuan disimpan automatik. Data mungkin tidak berpindah antara browser atau peranti.
           </p>
@@ -14773,7 +14893,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
               <div className={isResultEvent(game.pending) ? "result-scroll" : ""}>
               <p className={isResultEvent(game.pending)
                   ? "result-icon text-center"
-                  : "text-center text-5xl leading-none"} aria-hidden>{eventIcon(game.pending.category)}</p>
+                  : "text-center text-5xl leading-none"} aria-hidden>{eventIcon(game.pending)}</p>
               <h2 className={isResultEvent(game.pending)
                   ? "result-title text-center font-extrabold"
                   : "mt-2 text-center text-[clamp(1.3rem,6vw,1.6rem)] font-extrabold leading-tight"}>{naturalText(isSpmCard(game.pending)
