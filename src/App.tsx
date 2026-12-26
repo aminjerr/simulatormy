@@ -6161,7 +6161,8 @@ function gradeOf(mark:number):string {
 function evaluateSpm(subjects:SpmSubject[], attempts:number):SpmResult {
   const mark = (name:string)=>subjects.find(s=>s.subject===name)?.mark ?? 0;
   const credits = subjects.filter(s=>s.mark>=50).length;
-  const aCount = subjects.filter(s=>s.mark>=80).length;
+  /* Kiraan A masukkan A−, A dan A+ (markah 75 ke atas). */
+  const aCount = subjects.filter(s=>s.mark>=75 || /^A/.test(s.grade||"")).length;
   const cert = mark("Bahasa Melayu")>=40 && mark("Sejarah")>=40;
   let category:SpmCat;
   if (!cert) category="Gagal";
@@ -6243,7 +6244,7 @@ function spmEvent(g:Game, repeat=false):PendingEvent {
     id: repeat?"spm-ulang":"spm", category: repeat?"Ulang SPM · Keputusan":"SPM · Peristiwa Wajib",
     title: repeat?`Keputusan Ulang SPM (Percubaan ${r.attempts})`:"Keputusan SPM Keluar",
     text:`${frame.text} Kategori: ${r.category}. ${certText}. Kredit: ${r.credits} daripada 8 subjek · ${r.aCount} A. ${aliveParent(g)?`${g.mother.alive?"Mak":"Ayah"} tunggu dengan senyuman yang cuba disorokkan.`:"Kau tarik nafas panjang dan fikir langkah seterusnya."} Lepas ni cikgu kaunseling akan semak slip ni subjek demi subjek.`,
-    slip, slipNote:`Kredit = gred C ke atas · Lulus = gred D ke atas · ${r.credits} kredit · ${r.aCount} A · ${r.cert?"Sijil layak":"Tiada sijil"}.`,
+    slip, slipNote:`Kredit: C ke atas · Lulus: D ke atas · ${r.credits} kredit · ${r.aCount} A · ${r.cert?"Sijil layak":"Tiada sijil"}.`,
     choices:[
       {label:"Terima keputusan, rancang langkah seterusnya",outcome:`Keputusan direkod: ${r.category}, ${r.cert?"sijil layak":"tiada sijil"}, ${r.credits} kredit. Sekarang pilih laluan yang kau memang layak.`,
        eff:{stats:{disiplin:3,kepintaran:1,kebahagiaan:r.cert?3:-2},flags:effFlags,chain}},
@@ -6253,6 +6254,25 @@ function spmEvent(g:Game, repeat=false):PendingEvent {
        eff:{friend:5,stats:{kebahagiaan:4},flags:effFlags,chain}}]:[]),
     ],
   };
+}
+
+/* Kiraan A masukkan A−, A dan A+ — slip lama yang tersimpan pun
+   dibetulkan masa papar, bukan sekadar keputusan baharu. */
+function slipACount(slip:{subject:string;grade:string}[]):number {
+  return slip.filter(s=>/^A/.test(String(s.grade||"").trim())).length;
+}
+function fixACountText(text:string, slip:{subject:string;grade:string}[]):string {
+  return text.replace(/\b\d+ A\b/, `${slipACount(slip)} A`);
+}
+function spmACount(s:SpmResult):number {
+  return s.subjects?.length
+    ? s.subjects.filter(x=>x.mark>=75 || /^A/.test(x.grade||"")).length
+    : s.aCount;
+}
+/* Kad keputusan (SPM/Ulang SPM/STPM/Matrikulasi/Diploma/Ijazah):
+   susunan padat ikut ketinggian skrin, butang pin di bawah kad. */
+function isResultEvent(ev:PendingEvent):boolean {
+  return !!ev.slip || ["tawaran","graduasi","sambung-ijazah","stpm-gagal"].includes(ev.id);
 }
 
 const PATH_LABEL:Record<string,string> = {
@@ -6321,7 +6341,7 @@ function pathEvent(g:Game):PendingEvent {
     {id:"malam-semak",text:"Malam ni kau semak syarat tiap laluan satu-satu depan slip kau. Yang slip kau sokong, yang tu je kau berani mohon."},
   ]);
   return { id:"laluan", category:"Selepas SPM", title:"Mohon Laluan Hidup",
-    text:`${frame.text} Slip kau: kategori ${spm.category}, ${spm.cert?"sijil layak":"tiada sijil"}, ${spm.credits} kredit, ${spm.aCount} A. Layak mohon bukan bermakna terus dapat tawaran — pilih permohonan yang slip kau memang sokong.`,
+    text:`${frame.text} Slip kau: kategori ${spm.category}, ${spm.cert?"sijil layak":"tiada sijil"}, ${spm.credits} kredit, ${spmACount(spm)} A. Layak mohon bukan bermakna terus dapat tawaran — pilih permohonan yang slip kau memang sokong.`,
     choices: pathChoices(g, rejectedPaths(g)) };
 }
 function tawaranEvent(g:Game):PendingEvent {
@@ -11888,45 +11908,73 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
 
       {/* event modal */}
       {game.pending && (
-        <div className="fadein fixed inset-0 z-40 overflow-y-auto px-4 pb-8 pt-[max(1rem,var(--safe-area-inset-top))] backdrop-blur-sm"
+        <div className={isResultEvent(game.pending)
+            ? "fadein result-overlay fixed inset-0 z-40 overflow-y-auto backdrop-blur-sm"
+            : "fadein fixed inset-0 z-40 overflow-y-auto px-4 pb-8 pt-[max(1rem,var(--safe-area-inset-top))] backdrop-blur-sm"}
           style={{background:"rgba(12,22,17,0.82)"}}>
-          <div className="flex min-h-full items-center justify-center">
-            <div className="pop relative w-full max-w-[448px] overflow-hidden rounded-3xl p-5 pt-7 shadow-2xl"
+          <div className={isResultEvent(game.pending)
+            ? "flex h-full items-center justify-center"
+            : "flex min-h-full items-center justify-center"}>
+            <div className={isResultEvent(game.pending)
+                ? "pop result-card relative flex w-full max-w-[448px] flex-col overflow-hidden rounded-3xl shadow-2xl"
+                : "pop relative w-full max-w-[448px] overflow-hidden rounded-3xl p-5 pt-7 shadow-2xl"}
               style={{background:"#fffdf4",border:"2px solid var(--gold)"}}>
-              <p className="absolute right-0 top-0 rounded-bl-2xl px-3.5 py-1.5 text-[11px] font-extrabold uppercase tracking-wide text-white"
+              <p className={isResultEvent(game.pending)
+                  ? "absolute right-0 top-0 rounded-bl-2xl px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide text-white"
+                  : "absolute right-0 top-0 rounded-bl-2xl px-3.5 py-1.5 text-[11px] font-extrabold uppercase tracking-wide text-white"}
                 style={{background:"var(--orange)"}}>
                 {naturalText(game.pending.category.replace(/^(?:Arc|Kisah) Kawan & Hutang · /,"").replace(/^(?:Arc|Kisah) /,""))}
               </p>
-              <p className="text-center text-5xl leading-none" aria-hidden>{eventIcon(game.pending.category)}</p>
-              <h2 className="mt-2 text-center text-[clamp(1.3rem,6vw,1.6rem)] font-extrabold leading-tight">{naturalText(game.pending.title)}</h2>
-              <p className="mt-2 text-center text-[15px] leading-relaxed">{naturalText(game.pending.text)}</p>
+              {/* Kad keputusan: isi/slip dalam kawasan ini sahaja yang
+                  boleh skrol dalaman bila skrin sangat rendah. */}
+              <div className={isResultEvent(game.pending) ? "result-scroll" : ""}>
+              <p className={isResultEvent(game.pending)
+                  ? "result-icon text-center"
+                  : "text-center text-5xl leading-none"} aria-hidden>{eventIcon(game.pending.category)}</p>
+              <h2 className={isResultEvent(game.pending)
+                  ? "result-title text-center font-extrabold"
+                  : "mt-2 text-center text-[clamp(1.3rem,6vw,1.6rem)] font-extrabold leading-tight"}>{naturalText(game.pending.title)}</h2>
+              <p className={isResultEvent(game.pending)
+                  ? "result-text text-center"
+                  : "mt-2 text-center text-[15px] leading-relaxed"}>{game.pending.slip
+                  ? fixACountText(naturalText(game.pending.text), game.pending.slip)
+                  : naturalText(game.pending.text)}</p>
 
               {game.pending.slip && (
-                <div className="mono mt-4 rounded-2xl p-4 text-sm" style={{background:"var(--surface2)",border:"1.5px dashed #b9c8ba"}}>
-                  <p className="flex items-center gap-2 text-[11px] font-bold tracking-[0.2em]" style={{color:"var(--muted)"}}>
-                    <Landmark size={13}/> SLIP KEPUTUSAN SPM · {game.name.toUpperCase()}
+                <div className="mono result-slip rounded-2xl" style={{background:"var(--surface2)",border:"1.5px dashed #b9c8ba"}}>
+                  <p className="result-slip-head">
+                    <Landmark size={12}/> SLIP KEPUTUSAN SPM · {game.name.toUpperCase()}
                   </p>
-                  {game.pending.slip.map(s=>(
-                    <div key={s.subject} className="flex justify-between gap-3 border-b border-dashed py-1.5 last:border-0" style={{borderColor:"var(--line)"}}>
-                      <span>{s.subject}</span><b className="text-right">{s.grade}</b>
-                    </div>
-                  ))}
-                  {game.pending.slipNote && <p className="mt-2 text-[11px] leading-relaxed" style={{color:"var(--muted)"}}>{naturalText(game.pending.slipNote)}</p>}
+                  <div className="result-slip-grid">
+                    {game.pending.slip.map(s=>(
+                      <div key={s.subject} className="result-slip-row">
+                        <span>{s.subject}</span><b className="text-right">{s.grade}</b>
+                      </div>
+                    ))}
+                  </div>
+                  {game.pending.slipNote && <p className="result-slip-note">{fixACountText(naturalText(game.pending.slipNote), game.pending.slip)}</p>}
                 </div>
               )}
+              </div>
 
               {/* Pilihan terkunci tidak ditunjukkan langsung — hanya yang boleh dipilih. */}
-              <div className="mt-4 space-y-2">
+              <div className={isResultEvent(game.pending) ? "result-choices" : "mt-4 space-y-2"}>
                 {game.pending.choices
                   .map((c,i)=>({c,i}))
                   .filter(({c})=>!choiceLockReason(game,c))
                   .map(({c,i})=>(
                     <button key={i} onClick={()=>setGame(g=>g?choose(g,i):g)}
-                      className="flex min-h-[52px] w-full items-center justify-center rounded-2xl px-4 py-3 text-center shadow-sm active:scale-[0.98]"
+                      className={isResultEvent(game.pending)
+                        ? "result-choice flex w-full shrink-0 items-center justify-center rounded-2xl text-center shadow-sm active:scale-[0.98]"
+                        : "flex min-h-[52px] w-full items-center justify-center rounded-2xl px-4 py-3 text-center shadow-sm active:scale-[0.98]"}
                       style={{background:"linear-gradient(180deg,#2b7de0,var(--blue))",color:"#fff"}}>
                       <span className="min-w-0">
-                        <span className="block text-[15px] font-extrabold leading-snug">{naturalText(c.label)}</span>
-                        {c.sub && <span className="mt-0.5 block text-xs text-white/85">{naturalText(c.sub)}</span>}
+                        <span className={isResultEvent(game.pending)
+                          ? "result-choice-label block font-extrabold"
+                          : "block text-[15px] font-extrabold leading-snug"}>{naturalText(c.label)}</span>
+                        {c.sub && <span className={isResultEvent(game.pending)
+                          ? "result-choice-sub mt-0.5 block text-white/85"
+                          : "mt-0.5 block text-xs text-white/85"}>{naturalText(c.sub)}</span>}
                       </span>
                     </button>
                   ))}
@@ -11939,9 +11987,13 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                       popNextPending(ng);
                       return ng;
                     })}
-                    className="flex min-h-[52px] w-full items-center justify-center rounded-2xl px-4 py-3 text-center shadow-sm active:scale-[0.98]"
+                    className={isResultEvent(game.pending)
+                      ? "result-choice flex w-full shrink-0 items-center justify-center rounded-2xl text-center shadow-sm active:scale-[0.98]"
+                      : "flex min-h-[52px] w-full items-center justify-center rounded-2xl px-4 py-3 text-center shadow-sm active:scale-[0.98]"}
                     style={{background:"linear-gradient(180deg,#2b7de0,var(--blue))",color:"#fff"}}>
-                    <span className="text-[15px] font-extrabold leading-snug">Tak mampu buat apa-apa sekarang — teruskan</span>
+                    <span className={isResultEvent(game.pending)
+                      ? "result-choice-label font-extrabold"
+                      : "text-[15px] font-extrabold leading-snug"}>Tak mampu buat apa-apa sekarang — teruskan</span>
                   </button>
                 )}
               </div>
@@ -11951,7 +12003,9 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                     const pickIdx = open[Math.floor(Math.random()*open.length)];
                     setGame(g=>g?choose(g,pickIdx):g);
                   }}
-                  className="mx-auto mt-4 flex items-center gap-1.5 text-sm font-extrabold underline underline-offset-4 active:scale-95"
+                  className={isResultEvent(game.pending)
+                    ? "mx-auto mt-2 flex shrink-0 items-center gap-1.5 text-sm font-extrabold underline underline-offset-4 active:scale-95"
+                    : "mx-auto mt-4 flex items-center gap-1.5 text-sm font-extrabold underline underline-offset-4 active:scale-95"}
                   style={{color:"var(--blue)"}}>
                   <Dices size={17}/> Kejutkan aku
                 </button>
