@@ -1,8 +1,11 @@
-HidupKuMY - Fail Penuh
-Versi app: 3.0.2 welcome page
+HidupKuMY - Fail Penuh Update
+Versi app: 3.0.2
 Tarikh zip: 26 Disember 2026
 
-YANG BAHARU
+YANG BAHARU DALAM UPDATE INI
+- Kad keputusan SPM dan Ulang SPM dipadatkan bagi muat satu page / satu skrin telefon.
+- Butang bawah kad keputusan tidak terpotong dan nampak penuh.
+- Kiraan A dibetulkan: A-, A dan A+ semua dikira sebagai A.
 - App buka pada welcome page dahulu.
 - Warna bahagian atas sama dengan header hijau gelap.
 - Safe area iOS untuk notch, Dynamic Island dan home indicator.
