@@ -1,14 +1,16 @@
 HidupKuMY - Fail Penuh Update
-Versi app: 3.0.2
+Versi app: 3.1.0
 Tarikh zip: 26 Disember 2026
 
 YANG BAHARU DALAM UPDATE INI
-- Kad keputusan SPM dan Ulang SPM dipadatkan bagi muat satu page / satu skrin telefon.
-- Butang bawah kad keputusan tidak terpotong dan nampak penuh.
-- Kiraan A dibetulkan: A-, A dan A+ semua dikira sebagai A.
-- App buka pada welcome page dahulu.
-- Warna bahagian atas sama dengan header hijau gelap.
-- Safe area iOS untuk notch, Dynamic Island dan home indicator.
+- Kad keputusan SPM dan Ulang SPM diringkaskan: ayat cerita maksimum 2 ayat pendek.
+- Ringkasan keputusan jadi chip jelas, contoh: Gagal, Tiada sijil, 5/8 kredit, 0 A.
+- Sebab sijil satu baris ringkas, contoh: Bahasa Melayu E, tak lulus. Sejarah C, lulus.
+- Tajuk kad tidak bertindih dengan badge lagi, butang dipendekkan dan nampak penuh.
+- Kad keputusan kekal muat satu page / satu skrin telefon.
+- Pembaikan audit 18 bug dilaksanakan pada app: story pack beat/popup/arc disambungkan, anti-repetition, konteks ibu bapa/kawan/pasangan/anak/kucing, cooldown berkabung, nota kewangan berganda, dan kiraan ekonomi atas pendapatan efektif yang sama.
+- App buka pada welcome page dahulu: Sambung Hidup atau Mula Hidup Baharu.
+- Warna bahagian atas sama dengan header hijau gelap, safe area iOS dijaga.
 
 ISI FOLDER
 - index.html: app siap jalan, satu fail compiled.
