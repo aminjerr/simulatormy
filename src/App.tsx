@@ -9396,7 +9396,8 @@ function runLogicTests(current:Game):LogicTest[] {
     delete g.flags[DEATH_CARD_FLAG];
     if (DEATH_CARD_FLAG==="saat_terakhir_dilihat_v2"
       || DEATH_CARD_FLAG==="saat_terakhir_roh_dilihat_v3") v++;
-    const tertinggi=highestLifeStat( g );
+    const tertinggi=STAT_META.map(m=>({label:m.label,value:g.stats[m.key]}))
+      .sort((a,b)=>b.value-a.value)[0];
     if (tertinggi.label!=="Kebahagiaan"||tertinggi.value!==95) v++;
     if (/sifar/i.test(humanDeathCause(g))) v++;
     if (!/usia tua/.test(humanDeathCause(g))) v++;
@@ -10332,6 +10333,14 @@ function DuniaPanel({game,setGame,selectedEntityId,setSelectedEntityId,onClose}:
 
 function AppInner({skipSave=false}:{skipSave?:boolean}) {
   const [game, setGame] = useState<Game|null>(null);
+  /* App buka pada welcome page dahulu. Hidup tersimpan dimuat di
+     belakang welcome; "Sambung Hidup" hanya masuk permainan bila
+     ditekan, dan "Mula Hidup Baharu" hanya ke Cipta Watak — hidup
+     lama tidak disentuh selagi hidup baharu belum disahkan/dimulakan.
+     skipSave (pemulihan ralat, pengguna dah pilih hidup baharu)
+     terus ke Cipta Watak macam sebelum ini. */
+  const [screen, setScreen] = useState<"welcome"|"create"|"game">(skipSave?"create":"welcome");
+  const [confirmStartAge, setConfirmStartAge] = useState<number|null>(null);
   const [loading, setLoading] = useState(true);
   const [bootStep, setBootStep] = useState("Buka permainan");
   const [saveSlow, setSaveSlow] = useState(false);
@@ -10566,14 +10575,6 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
     setSaveRetrying(true);
     loadSave(true).finally(()=>setSaveRetrying(false));
   };
-  const enterNow = (newLife=false) => {
-    bootSeqRef.current++; /* abaikan fetch yang masih berjalan */
-    loadedRef.current = true;
-    setLoading(false);
-    setSaveSlow(true);
-    setSaveNote("Permainan lambat dibuka — kau boleh teruskan. Cuba lagi dalam Kenangan.");
-    if (newLife) { setGame(null); setCorruptSave(false); setOldSave(false); }
-  };
 
   useEffect(()=>{
     if (skipSave) { loadedRef.current = true; setLoading(false); return; }
@@ -10657,12 +10658,26 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
   };
 
   const start = (age:number) => {
+    /* Hidup baharu benar-benar bermula di sini — barulah hidup lama
+       diganti. Muat simpanan yang masih berjalan diabaikan supaya
+       ia tidak menimpa hidup baharu yang baru dimulakan. */
+    bootSeqRef.current++;
+    loadedRef.current = true;
+    setLoading(false);
+    setConfirmStartAge(null);
     setConfirmReset(false);
     setOldSave(false); setCorruptSave(false);
     setPanel(null); setMenuOpen(false);
     setDeathCardOpen(null); setSummaryChosen(false);
     setTutorialStep(age===0 ? 0 : null);
+    setScreen("game");
     setGame(newGame(nameAuto ? "" : name.trim(), gender, stateSel, family, age, asalSel, identity));
+  };
+  /* Dari Cipta Watak: kalau ada hidup tersimpan di belakang, minta
+     pengesahan dahulu sebelum hidup lama diganti. */
+  const requestStart = (age:number) => {
+    if (game) setConfirmStartAge(age);
+    else start(age);
   };
   const finishTutorial = () => {
     setTutorialStep(null);
@@ -10686,6 +10701,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
     deadSaveLoadedRef.current = false;
     const id = saveIdRef.current;
     saveIdRef.current = null;
+    setScreen("create"); setConfirmStartAge(null);
     setGame(null); setConfirmReset(false); setShowMemory(false); setOldSave(false);
     setDeathCardOpen(null); setSummaryChosen(false);
     setCorruptSave(false); setSaveSlow(false);
@@ -10719,55 +10735,137 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
     return game.name.split(" ").slice(0,2).map(w=>w[0]).join("").toUpperCase();
   },[game]);
 
+  /* Cangkerang luar: jalur safe area atas diwarnakan hijau gelap yang
+     sama dengan bahagian atas header (#073d2c), jadi status bar/notch
+     nampak satu permukaan dengan header — bukan jalur berasingan.
+     Padding atas guna inset hos (--safe-area-inset-top, yang ikut
+     env(safe-area-inset-top) iOS), supaya kandungan tidak tertutup
+     notch/Dynamic Island; Android/desktop tanpa notch kekal 0. */
   const shell = (children:any, full=false) => (
     <div data-safe-area-inset-root className="h-[100dvh] overflow-x-clip"
-      style={{boxSizing:"border-box", paddingTop:"var(--safe-area-inset-top)", background:"var(--bg)"}}>
-      <div className={`mx-auto h-full w-full max-w-[480px] ${full?"overflow-hidden":"overflow-y-auto px-4 pb-10"} sm:shadow-[0_0_40px_rgba(18,41,77,0.25)]`}
-        style={{background:full?"#fff":"transparent"}}>{children}</div>
+      style={{boxSizing:"border-box", paddingTop:"var(--safe-area-inset-top)",
+        background:"linear-gradient(180deg,var(--header-top) 0,var(--header-top) max(var(--safe-area-inset-top),env(safe-area-inset-top,0px)),var(--bg) max(var(--safe-area-inset-top),env(safe-area-inset-top,0px)))"}}>
+      <div className={`mx-auto h-full w-full max-w-[480px] ${full?"overflow-hidden":"overflow-y-auto"} sm:shadow-[0_0_40px_rgba(18,41,77,0.25)]`}
+        style={full
+          ? {background:"#fff"}
+          : {background:"transparent",
+              paddingLeft:"max(1rem, env(safe-area-inset-left, 0px))",
+              paddingRight:"max(1rem, env(safe-area-inset-right, 0px))",
+              paddingBottom:"calc(2.5rem + env(safe-area-inset-bottom, 0px))"}}>{children}</div>
     </div>
   );
 
-  if (loading) return shell(
-    <div className="pt-16 text-center">
-      <div className="songket mx-auto flex w-fit max-w-full items-center gap-2 rounded-3xl py-2 pl-2 pr-5 text-white shadow-md"
-        style={{background:"linear-gradient(135deg,#073d2c,var(--emerald) 55%,#0e6b4f)"}}>
-        <BrandMark className="h-16 w-16"/>
-        <BrandWordmark className="text-[28px]"/>
+  /* ---------- WELCOME PAGE ---------- */
+  if (screen==="welcome") return shell(
+    <div className="pt-0">
+      {/* Hero hijau gelap merebak masuk kawasan notch; logo dan teks
+          kekal di bawah safe area atas melalui padding cangkerang. */}
+      <div className="songket bleed-x py-8 text-center text-white shadow-md"
+        style={{background:"var(--header-bg)"}}>
+        <div className="flex justify-center">
+          <BrandMark className="h-[118px] w-[118px]"/>
+        </div>
+        <p className="mt-1"><BrandWordmark className="text-[42px]"/></p>
+        <h1 className="mt-2 text-[17px] font-extrabold leading-snug" style={{color:"var(--gold)"}}>
+          Satu hidup, seribu pilihan
+        </h1>
+        <p className="mx-auto mt-2 max-w-[340px] text-sm leading-relaxed text-white/85">
+          Jalani satu hidup penuh di Malaysia — dari kecil sampai tua.
+          Setiap pilihan kecil boleh ubah cerita kau.
+        </p>
       </div>
-      <h1 className="mt-6 text-base font-extrabold">Sedang buka permainan…</h1>
-      <div className="mx-auto mt-4 w-full max-w-[280px] space-y-2 text-left">
-        {["Buka permainan","Sediakan cerita kau","Siap"].map(step=>{
-          const order = ["Buka permainan","Sediakan cerita kau","Siap"];
-          const done = order.indexOf(step) < order.indexOf(bootStep);
-          const active = step===bootStep;
-          return (
-            <p key={step} className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-bold"
-              style={{background:active?"var(--blue-soft)":"var(--surface2)",
-                border:"1px solid var(--line)",color:done||active?"var(--ink)":"var(--muted)"}}>
-              <span aria-hidden>{done?"✓":active?"⏳":"·"}</span> {step}{active?"…":""}
+
+      <div className="pt-5">
+        {loading && !game && (
+          <p className="rounded-2xl px-4 py-3.5 text-center text-sm font-bold"
+            style={{background:"var(--surface2)",border:"1px solid var(--line)",color:"var(--muted)"}}>
+            Sedang semak hidup tersimpan… ({bootStep})
+          </p>
+        )}
+
+        {game ? (<>
+          <div className="rounded-3xl bg-white p-5 shadow-sm" style={{border:"1px solid var(--line)"}}>
+            <p className="text-xs font-extrabold tracking-wide" style={{color:"var(--muted)"}}>
+              {game.dead ? "HIDUP TERAKHIR KAU" : "HIDUP TERSIMPAN"}
             </p>
-          );
-        })}
-      </div>
-      <p className="mx-auto mt-4 max-w-[320px] text-xs leading-relaxed" style={{color:"var(--muted)"}}>
-        Kalau permainan lambat dibuka, kau tetap boleh masuk — cuba lagi nanti dalam Kenangan.
-      </p>
-      <div className="mx-auto mt-4 w-full max-w-[320px] space-y-2">
-        <button onClick={()=>enterNow(false)}
-          className="w-full rounded-2xl py-3.5 text-sm font-extrabold text-white active:scale-[0.98]"
-          style={{background:"var(--blue)"}}>Terus Masuk</button>
-        <button onClick={()=>enterNow(true)}
-          className="w-full rounded-2xl py-3.5 text-sm font-extrabold text-white active:scale-[0.98]"
-          style={{background:"var(--green-btn)"}}>Mula Hidup Baharu</button>
+            <p className="mt-1.5 text-xl font-extrabold leading-tight [overflow-wrap:anywhere]">{game.name}</p>
+            <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--muted)"}}>
+              Umur {game.age} tahun{game.state ? ` · ${game.state}` : ""}
+              {game.dead ? " · hidup ini telah tamat" : game.status ? ` · ${game.status}` : ""}
+            </p>
+          </div>
+          <button onClick={()=>setScreen("game")}
+            className="mt-3 w-full rounded-2xl py-4 text-base font-extrabold text-white shadow-md active:scale-[0.98]"
+            style={{background:"var(--green-btn)"}}>
+            Sambung Hidup
+          </button>
+          <button onClick={()=>{ setConfirmStartAge(null); setScreen("create"); }}
+            className="mt-2.5 w-full rounded-2xl py-4 text-base font-extrabold active:scale-[0.98]"
+            style={{background:"#fff",border:"1.5px solid var(--line)",color:"var(--navy)"}}>
+            Mula Hidup Baharu
+          </button>
+        </>) : !loading && (<>
+          {(oldSave || corruptSave || saveSlow) && (
+            <div className="mb-3 rounded-3xl p-4" style={{background:"var(--gold-soft)",border:"1.5px solid var(--gold)"}}>
+              <p className="text-sm leading-relaxed">
+                {oldSave
+                  ? "Hidup lama tu terlalu lama untuk disambung. Kau boleh mula hidup baharu di bawah."
+                  : corruptSave
+                  ? "Hidup lama yang dijumpai tidak lengkap, jadi ia tidak dibuka. Cuba lagi, atau mula hidup baharu."
+                  : "Permainan lambat dibuka — hidup tersimpan belum dijumpai buat masa ni. Kau boleh cuba lagi, atau mula hidup baharu."}
+              </p>
+              {!oldSave && (
+                <button onClick={retryLoad} disabled={saveRetrying}
+                  className="mt-2.5 rounded-full px-4 py-2.5 text-sm font-extrabold text-white active:scale-95 disabled:opacity-60"
+                  style={{background:"var(--blue)"}}>{saveRetrying?"Sedang cuba…":"Cuba Lagi"}</button>
+              )}
+            </div>
+          )}
+          <button onClick={()=>{ setConfirmStartAge(null); setScreen("create"); }}
+            className="w-full rounded-2xl py-4 text-base font-extrabold text-white shadow-md active:scale-[0.98]"
+            style={{background:"var(--green-btn)"}}>
+            Mula Hidup Baharu
+          </button>
+        </>)}
+
+        {loading && !game && (
+          <button onClick={()=>{ setConfirmStartAge(null); setScreen("create"); }}
+            className="mt-2.5 w-full rounded-2xl py-4 text-base font-extrabold active:scale-[0.98]"
+            style={{background:"#fff",border:"1.5px solid var(--line)",color:"var(--navy)"}}>
+            Mula Hidup Baharu
+          </button>
+        )}
+
+        <div className="mt-5 rounded-3xl bg-white p-5 shadow-sm" style={{border:"1px solid var(--line)"}}>
+          <h2 className="text-sm font-extrabold">Cara main</h2>
+          <ol className="mt-3 space-y-3">
+            {[
+              "Cipta watak ikut gaya kau.",
+              "Buat pilihan bila cerita bergerak.",
+              "Tekan Umur untuk tahun seterusnya, sampai akhir hayat.",
+            ].map((step,i)=>(
+              <li key={step} className="flex items-start gap-3">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[13px] font-extrabold text-white"
+                  style={{background:"var(--emerald)"}}>{i+1}</span>
+                <span className="pt-0.5 text-sm leading-relaxed">{step}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
       </div>
     </div>
   );
 
   /* ---------- CREATE SCREEN ---------- */
-  if (!game) return shell(
+  if (screen==="create" || !game) return shell(
     <div className="pt-0">
-      <div className="songket -mx-4 px-5 py-5 text-white shadow-md" style={{background:"linear-gradient(135deg,#073d2c,var(--emerald) 55%,#0e6b4f)"}}>
-        <div className="flex items-center gap-2">
+      <div className="songket bleed-x py-5 text-white shadow-md" style={{background:"var(--header-bg)"}}>
+        <button onClick={()=>{ setConfirmStartAge(null); setScreen("welcome"); }}
+          className="rounded-full px-3.5 py-2 text-[13px] font-extrabold text-white active:scale-95"
+          style={{background:"rgba(255,255,255,0.16)",border:"1.5px solid rgba(255,255,255,0.35)"}}>
+          ← Kembali
+        </button>
+        <div className="mt-2 flex items-center gap-2">
           <BrandMark className="h-[84px] w-[84px]"/>
           <div className="min-w-0">
             <p><BrandWordmark className="text-[34px]"/></p>
@@ -10775,6 +10873,12 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
           </div>
         </div>
         <h1 className="mt-4 text-lg font-extrabold">Cipta Watak</h1>
+        {game && (
+          <p className="mt-1 text-sm leading-relaxed text-white/85">
+            Hidup lama kau ({game.name}, umur {game.age} tahun) masih tersimpan
+            selagi hidup baharu belum dimulakan.
+          </p>
+        )}
       </div>
 
       {oldSave && (
@@ -10884,7 +10988,26 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
         </div>
 
 
-        <button onClick={()=>start(16)}
+        {confirmStartAge!==null && game ? (
+          <div className="mt-6 rounded-3xl p-5" style={{background:"var(--gold-soft)",border:"1.5px solid var(--gold)"}}>
+            <p className="text-sm font-extrabold">Ganti hidup lama?</p>
+            <p className="mt-1 text-sm leading-relaxed">
+              Hidup {game.name} (umur {game.age} tahun) akan diganti dengan hidup baharu
+              bermula umur {confirmStartAge} tahun. Kalau kau batal, hidup lama kekal tersimpan.
+            </p>
+            <button onClick={()=>start(confirmStartAge)}
+              className="mt-3 w-full rounded-2xl py-3.5 text-[15px] font-extrabold text-white shadow-md active:scale-[0.98]"
+              style={{background:"var(--green-btn)"}}>
+              Ya, Mula Hidup Baharu
+            </button>
+            <button onClick={()=>setConfirmStartAge(null)}
+              className="mt-2 w-full rounded-2xl py-3.5 text-[15px] font-extrabold active:scale-[0.98]"
+              style={{background:"#fff",border:"1.5px solid var(--line)",color:"var(--navy)"}}>
+              Batal, Kekalkan Hidup Lama
+            </button>
+          </div>
+        ) : (<>
+        <button onClick={()=>requestStart(16)}
           className="mt-6 w-full rounded-2xl py-4 text-base font-extrabold text-white shadow-md active:scale-[0.98]"
           style={{background:"var(--blue)"}}>
           ⚡ Mula Umur 16
@@ -10892,12 +11015,13 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
         <p className="mt-1 text-center text-xs" style={{color:"var(--muted)"}}>
           Terus ke Tingkatan 4. SPM tahun depan.
         </p>
-        <button onClick={()=>start(0)}
+        <button onClick={()=>requestStart(0)}
           className="mt-3 w-full rounded-2xl py-4 text-base font-extrabold text-white shadow-md active:scale-[0.98]"
           style={{background:"var(--green-btn)"}}>
           👶 Mula Dari Lahir — Umur 0
         </button>
-        {saveNote && <p className="mt-4 text-center text-xs" style={{color:"var(--muted)"}}>{naturalText(saveNote)}</p>}
+        </>)}
+        {saveNote && !game && <p className="mt-4 text-center text-xs" style={{color:"var(--muted)"}}>{naturalText(saveNote)}</p>}
       </div>
     </div>
   );
@@ -10986,7 +11110,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
     if (!showSummary) return shell(
       <>
       <div className="pt-8">
-        <div className="songket -mx-4 px-5 py-6 text-white shadow-md" style={{background:"linear-gradient(135deg,#2e2560,#171233)"}}>
+        <div className="songket bleed-x py-6 text-white shadow-md" style={{background:"linear-gradient(135deg,#2e2560,#171233)"}}>
           <h1 className="text-[clamp(1.5rem,7vw,2rem)] font-extrabold leading-tight [overflow-wrap:anywhere]">
             Hidup {game?.name || "Watak"} telah tamat
           </h1>
@@ -11019,7 +11143,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
     return shell(
     <>
     <div className="pt-8">
-      <div className="songket -mx-4 px-5 py-6 text-white shadow-md" style={{background:"linear-gradient(135deg,var(--navy),var(--navy2))"}}>
+      <div className="songket bleed-x py-6 text-white shadow-md" style={{background:"linear-gradient(135deg,var(--navy),var(--navy2))"}}>
         <p className="text-[11px] font-bold tracking-[0.2em]" style={{color:"var(--gold)"}}>RINGKASAN HIDUP</p>
         <h1 className="mt-2 text-[clamp(1.6rem,7vw,2.2rem)] font-extrabold leading-tight [overflow-wrap:anywhere]">{game?.name || "Watak"}</h1>
         <p className="mt-1 text-sm text-white/85">{yearsLabel} · meninggal pada umur {safeAge}{game?.state ? ` · ${game.state}` : ""}</p>
@@ -11100,8 +11224,10 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
     <div className="relative grid h-full min-h-0 overflow-hidden bg-white"
       style={{gridTemplateRows:"auto auto minmax(0,1fr) auto auto"}}>
       {/* 1 · header hijau tua dengan logo rasmi */}
-      <header className="songket flex h-[58px] items-center gap-1.5 px-2.5 text-white"
-        style={{gridRow:1,background:"linear-gradient(135deg,#073d2c,var(--emerald) 55%,#0e6b4f)"}}>
+      <header className="songket flex h-[58px] items-center gap-1.5 text-white"
+        style={{gridRow:1,background:"var(--header-bg)",
+          paddingLeft:"max(0.625rem, env(safe-area-inset-left, 0px))",
+          paddingRight:"max(0.625rem, env(safe-area-inset-right, 0px))"}}>
         <button onClick={()=>setMenuOpen(true)} aria-label="Menu"
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full active:scale-95"
           style={{background:"rgba(255,255,255,0.14)"}}>
@@ -11134,8 +11260,10 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
       </header>
 
       {/* 2 · strip profil */}
-      <div className="grid grid-cols-[54px_minmax(0,1fr)_98px] items-center gap-2.5 px-3 py-2.5"
-        style={{gridRow:2,background:"var(--profile-bg)",borderBottom:"1px solid var(--line)"}}>
+      <div className="grid grid-cols-[54px_minmax(0,1fr)_98px] items-center gap-2.5 py-2.5"
+        style={{gridRow:2,background:"var(--profile-bg)",borderBottom:"1px solid var(--line)",
+          paddingLeft:"max(0.75rem, env(safe-area-inset-left, 0px))",
+          paddingRight:"max(0.75rem, env(safe-area-inset-right, 0px))"}}>
         <div className="flex h-[54px] w-[54px] items-center justify-center rounded-full bg-white text-[32px] leading-none shadow-sm"
           style={{border:"2px solid #fff"}} aria-hidden>{avatarEmoji(game)}</div>
         <div className="min-w-0">
@@ -11178,8 +11306,13 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
       </div>
 
       {/* 5 · panel statistik — dalam aliran grid, latar putih solid, bukan overlay */}
-      <div className="relative bg-white px-4 pb-3 pt-[22px]"
-        style={{gridRow:5,borderTop:"1.5px solid var(--line)"}}>
+      {/* Panel paling bawah: latar putihnya merebak masuk kawasan home
+          indicator, kandungan statistik kekal di atas safe area bawah. */}
+      <div className="relative bg-white pt-[22px]"
+        style={{gridRow:5,borderTop:"1.5px solid var(--line)",
+          paddingLeft:"max(1rem, env(safe-area-inset-left, 0px))",
+          paddingRight:"max(1rem, env(safe-area-inset-right, 0px))",
+          paddingBottom:"calc(0.75rem + env(safe-area-inset-bottom, 0px))"}}>
         {visibleStats(game).map(m=>{
           const short:Record<string,string>={kebahagiaan:"Bahagia",kesihatan:"Kesihatan",
             kepintaran:game.age<=6?"Perkembangan":"Pintar",penampilan:"Rupa",
@@ -11466,7 +11599,9 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
       </div>
 
       {/* 4 · bar tab biru solid + butang bulat Umur di lajur tengah */}
-      <nav className="relative h-[76px]" style={{gridRow:4,background:"linear-gradient(180deg,#1f6fd6,#1859ad)"}}>
+      <nav className="relative h-[76px]" style={{gridRow:4,background:"linear-gradient(180deg,#1f6fd6,#1859ad)",
+        paddingLeft:"env(safe-area-inset-left, 0px)",
+        paddingRight:"env(safe-area-inset-right, 0px)"}}>
         <div className="grid h-full grid-cols-5">
           {([
             {id:"stage" as const, label:stageLabel(game), icon:game.age<3?Baby:game.age<=17?School:game.studying?GraduationCap:Briefcase, bg:"var(--orange)"},
@@ -11723,10 +11858,12 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
           style={tutorialStep===0
             ? {top:56,left:6,right:6,height:150,border:"3px solid var(--gold)",boxShadow:"0 0 0 4px rgba(242,183,5,0.35)"}
             : tutorialStep===1
-            ? {bottom:2,left:6,right:6,height:150,border:"3px solid var(--gold)",boxShadow:"0 0 0 4px rgba(242,183,5,0.35)"}
-            : {bottom:126,left:"50%",width:112,height:112,transform:"translateX(-50%)",borderRadius:999,border:"3px solid #ff5a4e",boxShadow:"0 0 0 4px rgba(255,90,78,0.35)"}}/>
-        <div className="absolute left-0 right-0 px-6 text-center"
-          style={{top:tutorialStep===0?"46%":tutorialStep===1?"30%":"24%"}}>
+            ? {bottom:"calc(2px + env(safe-area-inset-bottom, 0px))",left:6,right:6,height:150,border:"3px solid var(--gold)",boxShadow:"0 0 0 4px rgba(242,183,5,0.35)"}
+            : {bottom:"calc(126px + env(safe-area-inset-bottom, 0px))",left:"50%",width:112,height:112,transform:"translateX(-50%)",borderRadius:999,border:"3px solid #ff5a4e",boxShadow:"0 0 0 4px rgba(255,90,78,0.35)"}}/>
+        <div className="absolute left-0 right-0 text-center"
+          style={{top:tutorialStep===0?"46%":tutorialStep===1?"30%":"24%",
+            paddingLeft:"max(1.5rem, env(safe-area-inset-left, 0px))",
+            paddingRight:"max(1.5rem, env(safe-area-inset-right, 0px))"}}>
           <p className="text-[clamp(1.15rem,5.5vw,1.45rem)] font-extrabold leading-snug" style={{color:"var(--gold)",textShadow:"0 2px 10px rgba(0,0,0,0.6)"}}>
             {tutorialStep===0 && "Hidup baharu kau bermula. Ini cerita hidup kau, setiap tahun akan ditulis di sini."}
             {tutorialStep===1 && `Kau ${game.stats.kebahagiaan>=60?"ceria":game.stats.kebahagiaan>=40?"okay je":"agak muram"} dan ${game.stats.kesihatan>=60?"sihat":"kurang sihat"}. Itu dua benda yang paling penting masa bayi — yang lain akan terbentuk bila kau membesar.`}
@@ -12128,6 +12265,26 @@ export default function App() {
     let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (!link) { link = document.createElement("link"); document.head.appendChild(link); }
     link.rel = "icon"; link.type = "image/png"; link.href = logoUrl;
+    /* theme-color sama dengan bahagian atas header hijau gelap
+       (#073d2c), supaya jalur status bar tidak jadi hijau terang
+       berasingan. viewport-fit=cover + status bar lut sinar iOS
+       benarkan latar header merebak masuk kawasan notch, dengan
+       kandungan dijaga oleh safe area dalam app. */
+    const setMeta = (name:string, content:string) => {
+      let meta = document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`);
+      if (!meta) { meta = document.createElement("meta"); meta.name = name; document.head.appendChild(meta); }
+      meta.content = content;
+      return meta;
+    };
+    setMeta("theme-color", "#073d2c");
+    setMeta("apple-mobile-web-app-capable", "yes");
+    setMeta("mobile-web-app-capable", "yes");
+    setMeta("apple-mobile-web-app-status-bar-style", "black-translucent");
+    const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+    if (viewport && !/viewport-fit/.test(viewport.content))
+      viewport.content = `${viewport.content}, viewport-fit=cover`;
+    else if (!viewport)
+      setMeta("viewport", "width=device-width, initial-scale=1, viewport-fit=cover");
   },[]);
   return (
     <AppErrorBoundary key={epoch}

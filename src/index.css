@@ -25,14 +25,44 @@
   --danger:#b3382e;
   --orange:#f59e0b;
   --teal:#0e9594;
+  /* Warna paling atas header hijau gelap. Jalur status bar / safe area
+     atas dan theme-color guna warna yang sama ini supaya nampak satu
+     permukaan — tiada jalur hijau terang berasingan. */
+  --header-top:#073d2c;
+  --header-bg:linear-gradient(180deg,#073d2c,var(--emerald) 60%,#0e6b4f);
 }
-html{scroll-behavior:smooth}
+/* Latar html ikut warna atas header: kawasan notch / status bar
+   lut sinar di iOS dan overscroll atas nampak hijau gelap yang sama. */
+html{scroll-behavior:smooth;background:var(--header-top)}
 body{font-family:'Sora',system-ui,sans-serif;background:var(--bg);color:var(--ink)}
 .mono{font-family:'IBM Plex Mono',ui-monospace,monospace}
 button{-webkit-tap-highlight-color:transparent}
 select,input{font-family:inherit}
 .log-scroll::-webkit-scrollbar{width:5px}
 .log-scroll::-webkit-scrollbar-thumb{background:#c3d2e6;border-radius:99px}
+/* Log cerita: teks tidak masuk bawah notch sisi (landscape). */
+.log-scroll{
+  padding-left:max(1.25rem,env(safe-area-inset-left,0px));
+  padding-right:max(1.25rem,env(safe-area-inset-right,0px));
+}
+/* Header yang merebak penuh lebar dalam bekas berpadding 1rem:
+   latar sampai ke tepi skrin (termasuk bawah notch sisi), tetapi
+   kandungan kekal dalam safe area kiri/kanan. */
+.bleed-x{
+  margin-left:calc(-1 * max(1rem,env(safe-area-inset-left,0px)));
+  margin-right:calc(-1 * max(1rem,env(safe-area-inset-right,0px)));
+  padding-left:max(1.25rem,env(safe-area-inset-left,0px));
+  padding-right:max(1.25rem,env(safe-area-inset-right,0px));
+}
+/* Semua modal / panel / kad penuh skrin (fixed inset-0 yang skrol
+   sendiri): kandungan bawah notch/Dynamic Island, tepi sisi, dan
+   butang bawah tidak tertutup home indicator. */
+.fixed.inset-0.overflow-y-auto{
+  padding-top:max(1rem,var(--safe-area-inset-top,0px),env(safe-area-inset-top,0px));
+  padding-left:max(1rem,env(safe-area-inset-left,0px));
+  padding-right:max(1rem,env(safe-area-inset-right,0px));
+  padding-bottom:max(2rem,calc(env(safe-area-inset-bottom,0px) + 1rem));
+}
 @keyframes pop{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:none}}
 .pop{animation:pop .28s ease both}
 @keyframes fadein{from{opacity:0}to{opacity:1}}
