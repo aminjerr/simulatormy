@@ -5,7 +5,7 @@ import {
   Moon, Play, Landmark, GraduationCap, Search, Palette,
   Menu, Info, Dices, Sun, MoreHorizontal, Baby, School, Backpack, Wallet as WalletIcon,
 } from "lucide-react";
-import logoUrl from "./assets/hidupku-logo.png";
+import logoUrl from "container:///mnt/data/src/assets/7f1415e45bc3a2b4-hidupku_logo_cutout.png";
 
 /* Logo rasmi HidupKu MY — arah Jalan Hidup: jalan berliku kuning kunyit
    dari titik krim ke matahari oren bata, daun hijau dan corak tenunan.
@@ -66,6 +66,123 @@ function nameGenderMismatch(group:NamaKumpulan, gender:string, given:string):boo
   return gender==="Lelaki" ? (inFemale && !inMale) : (inMale && !inFemale);
 }
 
+/* ===== Peraturan pusat nama keluarga =====
+   Satu set nama terlarang dikongsi oleh seluruh keluarga terdekat:
+   nama diberi watak/Mak/Ayah/adik-beradik/pasangan/anak dan nama
+   datuk kedua-dua belah (patronimik Mak dan Ayah) semuanya berbeza.
+   Jadi "Rosli bin Rosli" dan Mak/Ayah nampak adik-beradik sebapa
+   (patronimik Mak sama dengan Ayah) mustahil dijana. Semua tempat
+   yang jana nama manusia lalu sini: watak, ibu bapa, datuk/nenek,
+   adik-beradik, pasangan/mentua, anak/cucu dan NPC autonomi.
+   Resample guna rng yang diberi (seed sama → nama sama), dengan
+   fallback imbas kolam supaya tidak tersangkut. */
+const nameKey = (s:string) => String(s||"").trim().toLowerCase().replace(/\s+/g," ");
+type ParsedName = {given:string; patronymic:string; surname:string; connector:string};
+function parsePersonName(full:string, group?:string):ParsedName {
+  const clean = String(full||"").trim().replace(/\s+/g," ");
+  const m = /^(.+?)\s+(bin|binti|a\/l|a\/p|Anak|ak)\s+(.+)$/i.exec(clean);
+  if (m) return {given:m[1].trim(), patronymic:m[3].trim(), surname:"", connector:m[2]};
+  const tokens = clean.split(" ").filter(Boolean);
+  if (tokens.length>1 && (group==="Cina"
+      || ["Tan","Lim","Chong","Wong","Lee","Lau"].includes(tokens[0])))
+    return {given:tokens.slice(1).join(" "), patronymic:"", surname:tokens[0], connector:""};
+  if (tokens.length>1 && group==="Sabah")
+    return {given:tokens.slice(0,-1).join(" "), patronymic:"",
+      surname:tokens[tokens.length-1], connector:""};
+  return {given:clean, patronymic:"", surname:"", connector:""};
+}
+function givenPartOf(full:string, group?:string):string {
+  return parsePersonName(full,group).given;
+}
+function reserveNames(forbidden:Set<string>, ...names:(string|undefined|null)[]){
+  for (const n of names) if (n && n.trim()) forbidden.add(nameKey(n));
+}
+function pickDistinctName(pool:string[], forbidden:Set<string>, rng:()=>number):string {
+  const cleanPool = [...new Set(pool.filter(Boolean))];
+  for (let i=0;i<64;i++){
+    const cand = cleanPool[Math.floor(rng()*cleanPool.length)];
+    if (!forbidden.has(nameKey(cand))) return cand;
+  }
+  const free = cleanPool.find(c=>!forbidden.has(nameKey(c)));
+  if (free) return free;
+  /* kolam habis: gabungan dua nama diberi kekal berbeza, bukan nombor */
+  return `${cleanPool[0]} ${cleanPool[1]||cleanPool[0]}`.trim();
+}
+function composePersonName(group:NamaKumpulan, gender:string, given:string,
+  fatherFirst:string, surname:string):string {
+  switch(group){
+    case "Melayu": return `${given} ${gender==="Lelaki"?"bin":"binti"} ${fatherFirst}`;
+    case "Cina": return `${surname} ${given}`;
+    case "India": return `${given} ${gender==="Lelaki"?"a/l":"a/p"} ${fatherFirst}`;
+    case "Sabah": return surname ? `${given} ${surname}` : `${given} ${fatherFirst}`;
+    case "Sarawak": return `${given} Anak ${fatherFirst}`;
+  }
+}
+function givenPoolFor(group:NamaKumpulan, religion:Religion, gender:string):string[] {
+  const lelaki = gender==="Lelaki";
+  if (religion==="Islam" && group!=="Melayu") return lelaki?MUSLIM_GIVEN_M:MUSLIM_GIVEN_F;
+  if (religion==="Sikh") return lelaki?SIKH_GIVEN_M:SIKH_GIVEN_F;
+  if (religion==="Kristian" && KRISTIAN_GIVEN[group]) return KRISTIAN_GIVEN[group][lelaki?0:1];
+  return GIVEN_PAIRS[group].map(p=>p[lelaki?0:1]);
+}
+function fatherFirstPool(group:NamaKumpulan, religion:Religion):string[] {
+  if (group==="Melayu") return ["Zakaria","Rosli","Azman","Hassan","Jamal","Ibrahim","Osman",
+    "Mahmud","Salleh","Kamarudin","Razak","Hamid"];
+  if (group==="Cina"){
+    if (religion==="Islam") return MUSLIM_GIVEN_M;
+    if (religion==="Kristian") return KRISTIAN_GIVEN.Cina[0];
+    return ["Wei Jie","Ah Kow","Boon Huat","Kok Leong","Chee Keong","Ah Seng","Ah Fatt","Kian Seng"];
+  }
+  if (group==="India"){
+    if (religion==="Islam") return ["Mohamed Ismail","Abdul Karim","Syed Ibrahim","Mohd Yusof","Abdul Rahman","Sheikh Ahmad"];
+    if (religion==="Sikh") return ["Gurmit Singh","Jaswant Singh","Balwant Singh","Harbans Singh","Charanjit Singh","Avtar Singh"];
+    if (religion==="Kristian") return KRISTIAN_GIVEN.India[0];
+    return ["Kumar","Rajan","Muthu","Krishnan","Subramaniam","Velu","Ramasamy","Palanisamy"];
+  }
+  if (group==="Sabah"){
+    if (religion==="Islam") return ["Mohd Ali","Ahmad","Ismail","Osman","Yusof","Ali","Salleh"];
+    return ["Peter","Jais","Johan","Sumin","Bagul","Mojikon","Gimbang"];
+  }
+  if (religion==="Islam") return ["Ahmad","Ismail","Osman","Yusof","Ali","Salleh","Mahmud"];
+  return ["Jali","Empaga","Rantai","Bansa","Sibat","Saging","Luta"];
+}
+function motherGivenPool(group:NamaKumpulan, religion:Religion):string[] {
+  if (group==="Melayu")
+    return ["Siti Aminah","Rohana","Salmah","Fatimah","Noraini","Azizah","Mariam","Hasnah","Kalsom","Timah"];
+  return givenPoolFor(group,religion,"Perempuan");
+}
+function surnamePool(group:NamaKumpulan):string[] {
+  if (group==="Cina") return ["Tan","Lim","Chong","Wong","Lee","Lau","Ng","Teoh"];
+  if (group==="Sabah") return ["Sumin","Mojikon","Gimbang","Ontong","Bagul","Lojingon","Kimin"];
+  return [];
+}
+type BuiltName = {full:string; given:string; fatherFirst:string; surname:string; patronymic:string};
+function buildPersonName(group:NamaKumpulan, religion:Religion, gender:string,
+  forbidden:Set<string>, rng:()=>number,
+  opts:{givenPool?:string[]; forcedGiven?:string; forcedPatronymic?:string;
+    forcedSurname?:string; childOfFather?:boolean}={}):BuiltName {
+  const given = opts.forcedGiven
+    || pickDistinctName(opts.givenPool||givenPoolFor(group,religion,gender),forbidden,rng);
+  reserveNames(forbidden,given);
+  let fatherFirst = given, surname = "", patronymic = "";
+  if (group==="Cina" || group==="Sabah"){
+    surname = opts.forcedSurname
+      || (opts.childOfFather && group==="Sabah" ? "" :
+        pickDistinctName(surnamePool(group),forbidden,rng));
+    reserveNames(forbidden,surname);
+    if (opts.forcedPatronymic) fatherFirst = opts.forcedPatronymic;
+  } else {
+    patronymic = opts.forcedPatronymic
+      || pickDistinctName(fatherFirstPool(group,religion),forbidden,rng);
+    reserveNames(forbidden,patronymic);
+    fatherFirst = patronymic;
+  }
+  let full = composePersonName(group,gender,given,fatherFirst,surname);
+  /* Sarawak: sebahagian keluarga guna "ak" berbanding "Anak" */
+  if (group==="Sarawak" && rng()<0.35) full = full.replace(" Anak "," ak ");
+  return {given, fatherFirst, surname, patronymic, full};
+}
+
 type Identity = {
   playerName:string; playerShort:string; given:string; givenIdx:number;
   motherName:string; fatherName:string; fatherFirst:string; surname:string;
@@ -85,59 +202,72 @@ function childFullName(id:Pick<Identity,"fatherGroup"|"fatherFirst"|"surname">, 
     case "Sarawak": return `${given} Anak ${id.fatherFirst}`;
   }
 }
-function parentNames(group:NamaKumpulan, religion?:Religion)
-  :{mother:string;father:string;fatherFirst:string;surname:string;religion:Religion} {
-  const rel = religion || religionForGroup(group);
-  const fatherFirst = fatherFirstFor(group,rel,pick);
-  const grandFather = fatherFirstFor(group,rel,pick);
-  const motherGiven = group==="Melayu"
-    ? pick(["Siti Aminah","Rohana","Salmah","Fatimah","Noraini","Azizah","Mariam"])
-    : givenForReligion(group,rel,"Perempuan",rnd(0,5));
-  const motherFather = fatherFirstFor(group,rel,pick);
-  const surname = group==="Cina" ? pick(["Tan","Lim","Chong","Wong","Lee","Lau"])
-    : group==="Sabah" ? pick(["Sumin","Mojikon","Gimbang","Ontong","Bagul"]) : "";
-  let motherSurname = group==="Cina" ? pick(["Lim","Tan","Chong","Wong","Lee","Lau"])
-    : group==="Sabah" ? pick(["Mojikon","Gimbang","Ontong","Bagul","Sumin"]) : "";
-  if (motherSurname && motherSurname===surname)
-    motherSurname = group==="Cina" ? (surname==="Lim"?"Tan":"Lim")
-      : (surname==="Mojikon"?"Gimbang":"Mojikon");
-  const full = (gender:string,given:string,father:string,sur:string) =>
-    group==="Sabah" ? `${given} ${sur}`
-      : childFullName({fatherGroup:group,fatherFirst:father,surname:sur},gender,given);
-  return { fatherFirst, surname, religion:rel,
-    father:full("Lelaki",fatherFirst,grandFather,surname),
-    mother:full("Perempuan",motherGiven,motherFather,motherSurname) };
+function parentNames(group:NamaKumpulan, religion?:Religion,
+  forbidden:Set<string>=new Set(), rng:()=>number=Math.random)
+  :{mother:string;father:string;fatherFirst:string;surname:string;religion:Religion;
+    fatherGiven:string;motherGiven:string;fatherPatronymic:string;motherPatronymic:string} {
+  const rel = religion || religionForGroup(group,rng);
+  /* Ayah dahulu, kemudian Mak — set terlarang yang sama, jadi nama
+     diberi dan patronimik kedua-duanya tidak bertembung. */
+  const father = buildPersonName(group,rel,"Lelaki",forbidden,rng,
+    {givenPool:fatherFirstPool(group,rel)});
+  const mother = buildPersonName(group,rel,"Perempuan",forbidden,rng,
+    {givenPool:motherGivenPool(group,rel)});
+  return { fatherFirst:father.given, surname:father.surname, religion:rel,
+    father:father.full, mother:mother.full,
+    fatherGiven:father.given, motherGiven:mother.given,
+    fatherPatronymic:father.patronymic, motherPatronymic:mother.patronymic };
 }
 
-function generateFamily(asal:AsalNama, gender:string, manualName:string):Identity {
+function generateFamily(asal:AsalNama, gender:string, manualName:string,
+  rng:()=>number=Math.random):Identity {
+  const pickR = <T,>(arr:T[]):T => arr[Math.floor(rng()*arr.length)];
   let motherGroup:NamaKumpulan, fatherGroup:NamaKumpulan, campuran = false;
-  if (asal==="Campuran" || (asal==="Rawak" && Math.random()<0.2)) {
-    fatherGroup = pick(NAMA_KUMPULAN);
-    motherGroup = pick(NAMA_KUMPULAN.filter(g=>g!==fatherGroup));
+  if (asal==="Campuran" || (asal==="Rawak" && rng()<0.2)) {
+    fatherGroup = pickR(NAMA_KUMPULAN);
+    motherGroup = pickR(NAMA_KUMPULAN.filter(g=>g!==fatherGroup));
     campuran = true;
   } else {
-    fatherGroup = asal==="Rawak" ? pick(NAMA_KUMPULAN) : asal;
+    fatherGroup = asal==="Rawak" ? pickR(NAMA_KUMPULAN) : asal;
     motherGroup = fatherGroup;
   }
-  const fatherReligion = religionForGroup(fatherGroup);
-  const motherReligion = campuran ? religionForGroup(motherGroup)
-    : Math.random()<0.92 ? fatherReligion : religionForGroup(motherGroup);
-  const fatherSide = parentNames(fatherGroup, fatherReligion);
-  const motherSide = campuran || motherReligion!==fatherReligion
-    ? parentNames(motherGroup, motherReligion) : fatherSide;
-  /* anak ikut agama ibu bapa/persetujuan; seorang Islam → Islam */
-  const religion = childReligionOf(motherReligion, fatherReligion);
-  const givenIdx = rnd(0, GIVEN_PAIRS[fatherGroup].length-1);
-  const given = givenForReligion(fatherGroup, religion, gender, givenIdx);
-  const base = { fatherGroup, fatherFirst:fatherSide.fatherFirst, surname:fatherSide.surname };
+  const fatherReligion = religionForGroup(fatherGroup,rng);
+  const motherReligion = campuran ? religionForGroup(motherGroup,rng)
+    : rng()<0.92 ? fatherReligion : religionForGroup(motherGroup,rng);
+  /* Satu set terlarang untuk Ayah, Mak (termasuk patronimik/datuk
+     kedua-dua belah) dan anak. Nama manual yang ditaip pemain juga
+     direserve dahulu supaya ibu bapa tidak ambil nama yang sama;
+     patronimik manual, jika ada, jadi nama diberi Ayah. */
   const manual = manualName.trim();
-  const profile = religionProfile(manual && inferReligionFromName(manual)==="Islam" ? "Islam" : religion);
+  const manualParsed = manual ? parsePersonName(manual,fatherGroup) : null;
+  const forbidden = new Set<string>();
+  if (manualParsed) reserveNames(forbidden,manualParsed.given);
+  const patronymicGroup = ["Melayu","India","Sarawak"].includes(fatherGroup);
+  const father = buildPersonName(fatherGroup,fatherReligion,"Lelaki",forbidden,rng,{
+    givenPool:fatherFirstPool(fatherGroup,fatherReligion),
+    forcedGiven:manualParsed?.patronymic && patronymicGroup ? manualParsed.patronymic : undefined,
+    forcedSurname:manualParsed?.surname && fatherGroup==="Cina" ? manualParsed.surname : undefined,
+  });
+  const mother = buildPersonName(motherGroup,motherReligion,"Perempuan",forbidden,rng,{
+    givenPool:motherGivenPool(motherGroup,motherReligion),
+  });
+  /* anak ikut agama ibu bapa/persetujuan; seorang Islam → Islam */
+  const religion = childReligionOf(motherReligion, fatherReligion, rng);
+  const pool = givenPoolFor(fatherGroup,religion,gender);
+  let givenIdx = Math.floor(rng()*pool.length);
+  for (let i=0;i<pool.length && forbidden.has(nameKey(pool[givenIdx%pool.length]));i++)
+    givenIdx++;
+  const given = forbidden.has(nameKey(pool[givenIdx%pool.length]))
+    ? pickDistinctName(pool,forbidden,rng) : pool[givenIdx%pool.length];
+  givenIdx = givenIdx % pool.length;
+  const base = { fatherGroup, fatherFirst:father.given, surname:father.surname };
+  const profile = religionProfile(manual && inferReligionFromName(manual)==="Islam" ? "Islam" : religion, rng);
   return {
     playerName: manual || childFullName(base, gender, given),
-    playerShort: manual ? manual.split(" ")[0] : given.split(" ")[0],
+    playerShort: manual ? givenPartOf(manual,fatherGroup).split(" ")[0] : given.split(" ")[0],
     given, givenIdx,
-    motherName: motherSide.mother, fatherName: fatherSide.father,
-    fatherFirst: fatherSide.fatherFirst, surname: fatherSide.surname,
+    motherName: mother.full, fatherName: father.full,
+    fatherFirst: father.given, surname: father.surname,
     asalLabel: campuran ? `Campuran (Mak: ${motherGroup}, Ayah: ${fatherGroup})` : fatherGroup,
     campuran, motherGroup, fatherGroup, gender,
     religion:profile.religion, religiosity:profile.religiosity,
@@ -147,7 +277,19 @@ function generateFamily(asal:AsalNama, gender:string, manualName:string):Identit
 }
 /* Tukar jantina: nama automatik dijana semula daripada ibu bapa yang sama. */
 function identityWithGender(id:Identity, gender:string):Identity {
-  const given = givenForReligion(id.fatherGroup, id.religion||"lain-lain", gender, id.givenIdx);
+  /* tukar jantina kekalkan indeks pasangan nama, tetapi langkau
+     nama yang bertembung dengan Mak/Ayah/datuk kedua-dua belah */
+  const forbidden = new Set<string>();
+  for (const full of [id.motherName,id.fatherName]){
+    const p = parsePersonName(full);
+    reserveNames(forbidden,p.given,p.patronymic,p.surname);
+  }
+  reserveNames(forbidden,id.fatherFirst,id.surname);
+  const pool = givenPoolFor(id.fatherGroup,id.religion||"lain-lain",gender);
+  let idx = id.givenIdx;
+  for (let i=0;i<pool.length && forbidden.has(nameKey(pool[idx%pool.length]));i++) idx++;
+  const given = forbidden.has(nameKey(pool[idx%pool.length]))
+    ? pickDistinctName(pool,forbidden,Math.random) : pool[idx%pool.length];
   return { ...id, gender, given,
     playerName: childFullName(id, gender, given), playerShort: given.split(" ")[0] };
 }
@@ -166,13 +308,108 @@ function merantauText(id:Identity, state:string):string {
   if (!origin || state===origin) return "";
   return ` Mak dan Ayah asal ${origin} dan merantau ke ${state} untuk kerja sebelum kau lahir.`;
 }
-function randomFriendName():{full:string; short:string; gender:string;
+/* Corak nama ikut negeri tempat budak tu membesar: corak Anak/ak
+   hanya Sarawak, corak Sabah untuk Sabah, selebihnya ikut campuran
+   setempat. Teks pemain tidak sebut etnik/agama — nama je yang selaras. */
+function groupForState(state:string, rng:()=>number=Math.random):NamaKumpulan {
+  const table:Record<string,[NamaKumpulan,number][]> = {
+    "Sabah":[["Sabah",.60],["Melayu",.22],["Cina",.13],["India",.05]],
+    "Sarawak":[["Sarawak",.60],["Melayu",.20],["Cina",.15],["India",.05]],
+    "Labuan":[["Sabah",.40],["Melayu",.30],["Cina",.20],["India",.10]],
+    "Kelantan":[["Melayu",.88],["Cina",.08],["India",.04]],
+    "Terengganu":[["Melayu",.88],["Cina",.08],["India",.04]],
+    "Kedah":[["Melayu",.75],["Cina",.15],["India",.10]],
+    "Perlis":[["Melayu",.78],["Cina",.14],["India",.08]],
+    "Pulau Pinang":[["Cina",.45],["Melayu",.35],["India",.20]],
+    "Perak":[["Melayu",.50],["Cina",.30],["India",.20]],
+    "Pahang":[["Melayu",.72],["Cina",.18],["India",.10]],
+    "Johor":[["Melayu",.55],["Cina",.30],["India",.15]],
+    "Melaka":[["Melayu",.60],["Cina",.25],["India",.15]],
+    "Negeri Sembilan":[["Melayu",.60],["Cina",.20],["India",.20]],
+    "Selangor":[["Melayu",.48],["Cina",.32],["India",.20]],
+    "Kuala Lumpur":[["Melayu",.48],["Cina",.32],["India",.20]],
+    "Putrajaya":[["Melayu",.72],["Cina",.16],["India",.12]],
+  };
+  const rows = table[state] || [["Melayu",.55],["Cina",.28],["India",.17]] as [NamaKumpulan,number][];
+  let roll = rng();
+  for (const [group,p] of rows){ roll-=p; if (roll<=0) return group; }
+  return rows[rows.length-1][0];
+}
+function randomFriendName(state?:string):{full:string; short:string; gender:string;
   religion:Religion; religiosity:number; familyOpenness:number; practices:string[]} {
   const gender = Math.random()<0.5 ? "Lelaki" : "Perempuan"; /* jantina dahulu */
-  const id = generateFamily(pick(NAMA_KUMPULAN), gender, "");
-  return { full:id.playerName, short:id.playerShort, gender,
+  const group = state ? groupForState(state) : pick(NAMA_KUMPULAN);
+  const id = generateFamily(group, gender, "");
+  return { full:group==="Sarawak"&&Math.random()<0.35
+      ? id.playerName.replace(" Anak "," ak ") : id.playerName,
+    short:id.playerShort, gender,
     religion:id.religion, religiosity:id.religiosity,
     familyOpenness:id.familyOpenness, practices:id.practices };
+}
+
+/* ===== Varian event skrip + anti-ulang rentas hidup =====
+   Setiap varian milestone ada ID sendiri. Varian yang belum pernah
+   keluar dalam hidup-hidup sebelum ini diutamakan; yang sudah keluar
+   pemberatnya jauh lebih rendah (hanya dipilih bila semua sudah
+   keluar, dan masa tu yang paling lama tidak keluar dipilih).
+   Memori ini hidup merentas hidup: disimpan dalam rekod berasingan
+   dan dalam flags hidup semasa, bukan terpadam bila hidup baharu mula. */
+type VariantMemory = Record<string,{count:number;lastSeq:number}>;
+let crossLifeVariantMemory:VariantMemory = {};
+let crossLifeVariantSeq = 0;
+let variantMemoryDirty = false;
+let variantRecordId:string|null = null;
+function pickVariantId(ids:string[], rng:()=>number,
+  memory:VariantMemory=crossLifeVariantMemory):string {
+  if (!ids.length) return "";
+  const unseen = ids.filter(id=>!(memory[id]?.count>0));
+  if (unseen.length) return unseen[Math.floor(rng()*unseen.length)];
+  const oldest = Math.min(...ids.map(id=>memory[id]?.lastSeq??0));
+  const tied = ids.filter(id=>(memory[id]?.lastSeq??0)===oldest);
+  return tied[Math.floor(rng()*tied.length)];
+}
+function recordVariantSeen(id:string, memory:VariantMemory=crossLifeVariantMemory){
+  if (!id) return;
+  if (memory===crossLifeVariantMemory){
+    crossLifeVariantSeq++; variantMemoryDirty=true;
+    const cur=memory[id];
+    memory[id]={count:(cur?.count||0)+1,lastSeq:crossLifeVariantSeq};
+    return;
+  }
+  const seq=Object.values(memory).reduce((s,v)=>s+v.count,0)+1;
+  const cur=memory[id];
+  memory[id]={count:(cur?.count||0)+1,lastSeq:seq};
+}
+function mergeVariantMemory(raw:any){
+  if (!raw || typeof raw!=="object") return;
+  for (const [id,v] of Object.entries(raw as Record<string,any>)){
+    if (!v || typeof v!=="object") continue;
+    const count=Math.max(0,Math.floor(Number((v as any).count)||0));
+    const lastSeq=Math.max(0,Math.floor(Number((v as any).lastSeq)||0));
+    if (!count) continue;
+    const cur=crossLifeVariantMemory[id];
+    crossLifeVariantMemory[id]={count:Math.max(count,cur?.count||0),
+      lastSeq:Math.max(lastSeq,cur?.lastSeq||0)};
+    crossLifeVariantSeq=Math.max(crossLifeVariantSeq,lastSeq);
+  }
+}
+function noteVariantInGame(g:Game, id:string){
+  recordVariantSeen(id);
+  let list:string[]=[];
+  try { list=JSON.parse(String(g.flags.varian_dilihat||"[]")); } catch { list=[]; }
+  if (!Array.isArray(list)) list=[];
+  if (!list.includes(id)) list.push(id);
+  g.flags.varian_dilihat=JSON.stringify(list.slice(-160));
+}
+/* Bingkai milestone: fakta teras kekal dalam builder masing-masing,
+   yang berubah situasi/orang/ayat/pilihan ikut bingkai terpilih. */
+function milestoneFrame(g:Game, key:string,
+  frames:{id:string;text:string}[], rng:()=>number=Math.random):{id:string;text:string} {
+  const chosenId=pickVariantId(frames.map(f=>`${key}:${f.id}`),rng);
+  const frame=frames.find(f=>`${key}:${f.id}`===chosenId)||frames[0];
+  noteVariantInGame(g,chosenId);
+  g.flags[`varian_${key}`]=frame.id;
+  return frame;
 }
 
 type Trait = "Setia" | "Ambil Kesempatan" | "Ambisius" | "Sensitif";
@@ -217,11 +454,12 @@ type Choice = { label:string; sub?:string; outcome:string; eff:Effects; locked?:
 type PendingEvent = { id:string; category:string; title:string; text:string; choices:Choice[]; slip?: {subject:string; grade:string}[]; slipNote?:string };
 type TimelineEntry = { age:number; title:string; text:string; kind:"tahun"|"peristiwa"|"pilihan"|"arc"|"sistem" };
 type Person = { name:string; ageAtBirth:number; age:number; alive:boolean; health:number; closeness:number; deathAge:number|null;
+  deathCause?:string;
   religion:Religion; religiosity:number; familyOpenness:number; practices:string[] };
 
 type Game = {
   version:string;
-  lifeId:string; name:string; nameShort:string; friendShort:string; birthDate:string;
+  lifeId:string; name:string; nameShort:string; friendShort:string; birthDate:string; birthYear?:number;
   asalNama:string; campuran:boolean; friendGender:string; merantau:boolean;
   gender:string; state:string; family:"B40"|"M40"|"T20";
   religion:Religion; religiosity:number; familyOpenness:number; practices:string[];
@@ -238,6 +476,9 @@ type Game = {
   timeline:TimelineEntry[]; activitiesUsed:string[]; slotsLeft:number;
   focusLabels:string[]; activityNotes:string[];
   pending:PendingEvent|null; dead:boolean; deathCause:string;
+  /* Punca pendek kad + nilai bersih tertinggi sepanjang hayat:
+     ditentukan/direkod semasa hidup, tidak dirawak semula masa render. */
+  deathCauseShort?:string; peakNetWorth?:number;
   /* Draft 2.0 Enjin */
   seed:number; rngState:number; startAge:number; worldYear:number;
   personality:string[]; talent:string; interests:string[];
@@ -268,9 +509,67 @@ const clone = (g:Game):Game => JSON.parse(JSON.stringify(g));
 /* Ayat yang pemain nampak mesti bunyi macam cerita hidup. Penapis ini
    juga membersihkan ayat lama dalam simpanan (popup/log lama) tanpa
    ubah data atau logik di belakang tabir. */
+/* Ayat lama yang ada slash pilihan ditulis semula jadi satu kejadian
+   konkrit — pemain tidak patut baca pilihan yang belum diputuskan. */
+function resolveSlashChoices(input:string):string {
+  let s = input;
+  const pairs:[RegExp,string][] = [
+    [/Kedai lama tempat kau selalu pergi dah berubah \/ tutup tahun ni\. Kau lalu depan dia dan rasa macam satu bab kecil hidup dah tamat\./gi,
+      "Kedai runcit dekat rumah tempat kau selalu beli aiskrim dah tutup tahun ni. Papan tanda dia pun dah turun."],
+    [/persembahan \/ pertandingan sekolah/gi,"persembahan tarian sekolah"],
+    [/Bas sekolah \/ perjalanan ke sekolah/gi,"Bas sekolah"],
+    [/Rumah terbuka \/ kenduri/gi,"Rumah terbuka"],
+    [/Pasar malam \/ bazaar/gi,"Pasar malam"],
+    [/pelanggan \/ orang yang kau bantu/gi,"pelanggan yang kau layan"],
+    [/Anak kau mula cakap ayat penuh \/ tanya soalan yang susah jawab\./gi,
+      "Anak kau tanya soalan yang susah jawab masa makan."],
+    [/Anak mula sekolah \/ masuk fasa baharu tahun ni\./gi,"Anak kau mula Darjah 1 tahun ni."],
+    [/Jiran sebelah makin uzur \/ sunyi/gi,"Jiran sebelah makin uzur"],
+    [/Pasar tani \/ gerai komuniti/gi,"Pasar tani"],
+    [/Kau pergi sungai \/ pantai \/ taman di ([^.]+) dan duduk diam tengok air\./gi,
+      "Kau pergi taman tasik di $1 dan duduk diam tengok air."],
+    [/Pokok yang kau tanam \/ jaga/gi,"Pokok mangga yang kau tanam"],
+    [/Telefon \/ permainan jadi dunia kedua kau/gi,"Permainan dalam telefon jadi dunia kedua kau"],
+    [/Lalu depan sekolah \/ tempat lama/gi,"Lalu depan sekolah lama kau"],
+    [/kongsi makanan \/ masa/gi,"kongsi makanan"],
+    [/bagi tempat duduk \/ laluan/gi,"bagi tempat duduk"],
+    [/bas rosak \/ LRT sesak \/ motor tak hidup/gi,"bas yang kau naik rosak di tengah jalan"],
+    [/kerja tak siap \/ bising masa dia mengajar/gi,"kerja tak siap"],
+    [/balik kampung \/ rumah keluarga lama/gi,"balik kampung"],
+    [/datang tolong \/ makan/gi,"datang tolong angkat kerusi"],
+    [/bunyi \/ gaya kau/gi,"cara kau hilang dalam dunia sendiri"],
+    [/bisnes\/kerjaya/gi,"bisnes"],
+    [/Mak\/Ayah/g,"Mak dan Ayah"],
+    [/Penjaga\/keluarga/g,"keluarga"],
+    [/penjaga \/ keluarga/gi,"keluarga"],
+    [/Rumah \/ sewa/g,"Sewa rumah"],
+    [/Kantin \/ jajan/g,"Jajan kantin"],
+    [/Mainan \/ alat tulis/g,"Alat tulis"],
+    [/Alat tulis \/ mainan/g,"Alat tulis"],
+    [/Topup \/ telefon/g,"Topup telefon"],
+    [/Keluar dengan kawan \/ hiburan/g,"Keluar dengan kawan"],
+    [/Pakaian kecil \/ barang sendiri/g,"Pakaian kecil"],
+    [/Keluarga \/ anak/g,"Belanja anak"],
+    [/Sekolah \/ Kerja/g,"Sekolah dan kerja"],
+    [/Sijil \/ TVET/g,"Sijil Kemahiran"],
+    [/[Kk]erja sambilan \/ gig/g,"Kerja sambilan"],
+    [/gig \/ sambilan/gi,"gig"],
+    [/Elaun keluarga \/ biasiswa/g,"Elaun keluarga"],
+    [/Sokongan keluarga \/ pengajian/g,"Sokongan keluarga"],
+    [/Sokongan anak \/ keluarga/g,"Sokongan anak"],
+    [/Ahli\/pelanggan/g,"Ahli"],
+    [/telah mati\/bubar/g,"telah pergi"],
+    [/sungai\/pesisir/g,"sungai"],
+    [/kandang\/kebun/g,"kandang"],
+    [/pelanggan\/ahli/g,"pelanggan"],
+  ];
+  for (const [re,repl] of pairs) s=s.replace(re,repl);
+  return s;
+}
 function naturalText(input:any):string {
-  let s = String(input ?? "");
+  let s = resolveSlashChoices(String(input ?? ""));
   s = s
+    .replace(/Kesihatan jatuh ke sifar\.?/gi,"Kesihatannya makin merosot dan akhirnya dia meninggal dunia.")
     .replace(/\s*\((?:Islam|Hindu|Buddha|Kristian|Sikh|Tao|kepercayaan tradisional|tiada agama|lain-lain)\)/gi,"")
     .replace(/\bAgama:\s*(?:Islam|Hindu|Buddha|Kristian|Sikh|Tao|kepercayaan tradisional|tiada agama|lain-lain)\b/gi,"")
     .replace(/Kahwin sivil/g,"Kahwin").replace(/kahwin sivil/g,"kahwin")
@@ -394,42 +693,21 @@ const KRISTIAN_GIVEN:Record<string,[string[],string[]]> = {
         ["Grace","Mary","Sarah","Esther","Ruth","Hannah"]],
 };
 function givenForReligion(group:NamaKumpulan, religion:Religion, gender:string, idx:number):string {
-  const lelaki = gender==="Lelaki";
-  if (religion==="Islam" && group!=="Melayu")
-    return (lelaki?MUSLIM_GIVEN_M:MUSLIM_GIVEN_F)[idx%6];
-  if (religion==="Sikh") return (lelaki?SIKH_GIVEN_M:SIKH_GIVEN_F)[idx%6];
-  if (religion==="Kristian" && KRISTIAN_GIVEN[group])
-    return KRISTIAN_GIVEN[group][lelaki?0:1][idx%6];
-  return givenFor(group,gender,idx);
+  const pool = givenPoolFor(group,religion,gender);
+  return pool[((idx%pool.length)+pool.length)%pool.length];
 }
 function fatherFirstFor(group:NamaKumpulan, religion:Religion, pickFn:<T>(a:T[])=>T):string {
-  if (group==="Melayu") return pickFn(["Zakaria","Rosli","Azman","Hassan","Jamal","Ibrahim","Osman"]);
-  if (group==="Cina"){
-    if (religion==="Islam") return pickFn(MUSLIM_GIVEN_M);
-    if (religion==="Kristian") return pickFn(KRISTIAN_GIVEN.Cina[0]);
-    return pickFn(["Wei Jie","Ah Kow","Boon Huat","Kok Leong","Chee Keong","Ah Seng"]);
-  }
-  if (group==="India"){
-    if (religion==="Islam") return pickFn(["Mohamed Ismail","Abdul Karim","Syed Ibrahim","Mohd Yusof","Abdul Rahman","Sheikh Ahmad"]);
-    if (religion==="Sikh") return pickFn(["Gurmit Singh","Jaswant Singh","Balwant Singh","Harbans Singh"]);
-    if (religion==="Kristian") return pickFn(KRISTIAN_GIVEN.India[0]);
-    return pickFn(["Kumar","Rajan","Muthu","Krishnan","Subramaniam","Velu"]);
-  }
-  if (group==="Sabah"){
-    if (religion==="Islam") return pickFn(["Mohd Ali","Ahmad","Ismail","Osman","Yusof"]);
-    return pickFn(["Peter","Jais","Johan","Sumin","Bagul"]);
-  }
-  if (religion==="Islam") return pickFn(["Ahmad","Ismail","Osman","Yusof","Ali"]);
-  return pickFn(["Jali","Empaga","Rantai","Bansa","Sibat"]);
+  return pickFn(fatherFirstPool(group,religion));
 }
-function namedIdentity(rng:()=>number, group:NamaKumpulan, religion:Religion, gender:string)
+/* Nama seorang manusia (NPC autonomi, pasangan, kenalan): nama
+   diberi tidak sama dengan patronimiknya sendiri, dan tidak sama
+   dengan mana-mana nama dalam set terlarang keluarga pemanggil. */
+function namedIdentity(rng:()=>number, group:NamaKumpulan, religion:Religion, gender:string,
+  forbidden:Set<string>=new Set())
   :{name:string;given:string;fatherFirst:string;surname:string} {
-  const given = givenForReligion(group,religion,gender,Math.floor(rng()*6));
-  const fatherFirst = fatherFirstFor(group,religion,a=>a[Math.floor(rng()*a.length)]);
-  const surname = group==="Cina" ? ["Tan","Lim","Chong","Wong","Lee","Lau"][Math.floor(rng()*6)]
-    : group==="Sabah" ? ["Sumin","Mojikon","Gimbang","Ontong","Bagul"][Math.floor(rng()*5)] : "";
-  return { given, fatherFirst, surname,
-    name:childFullName({fatherGroup:group,fatherFirst,surname},gender,given) };
+  const built = buildPersonName(group,religion,gender,new Set(forbidden),rng);
+  return { given:built.given, fatherFirst:built.fatherFirst, surname:built.surname,
+    name:built.full };
 }
 /* Infer agama daripada penanda nama yang jelas sahaja; selebihnya
    ikut kumpulan keluarga secara deterministik (save lama stabil). */
@@ -456,10 +734,10 @@ function deterministicProfile(name:string, group?:string):ReligionProfile {
   return { religion, religiosity, familyOpenness:25+((h>>4)%65),
     practices:practicesFor(religion,religiosity) };
 }
-function childReligionOf(a:Religion, b:Religion):Religion {
+function childReligionOf(a:Religion, b:Religion, rng:()=>number=Math.random):Religion {
   if (a===b) return a;
   if (a==="Islam"||b==="Islam") return "Islam";
-  return Math.random()<0.5 ? a : b; /* persetujuan ibu bapa */
+  return rng()<0.5 ? a : b; /* persetujuan ibu bapa */
 }
 function marriageRule(a:Religion, b:Religion)
   :{eligible:boolean;kind:"nikah"|"sivil"|null;mixedIslam:boolean;same:boolean} {
@@ -651,6 +929,10 @@ type Character = {
   lastIncome?:number; lastExpenses?:Record<string,number>;
   /* Draft 2.3 Tambah NPC */
   left?:boolean; metAge?:number; addedVia?:string;
+  /* Sebelah keluarga datuk/nenek ditetapkan sekali dan kekal:
+     label paparan sentiasa "Datuk/Nenek sebelah Mak/Ayah" yang spesifik. */
+  grandparentSide?:"Mak"|"Ayah";
+  deathCause?:string;
 };
 function npcSalaryCap(title:string|null):number {
   const def = JOBS20.find(j=>j.title===title);
@@ -663,8 +945,8 @@ function npcCashCap(age:number):number {
   return Infinity;
 }
 let charSeq = 0;
-function npcIdentity(rng:Rng, gender:string):{name:string;group:NamaKumpulan;religion:Religion} {
-  const group = rPick(rng, NAMA_KUMPULAN);
+function npcIdentity(rng:Rng, gender:string, state?:string):{name:string;group:NamaKumpulan;religion:Religion} {
+  const group = state ? groupForState(state,rng) : rPick(rng, NAMA_KUMPULAN);
   const religion = religionForGroup(group, rng);
   return { name:namedIdentity(rng,group,religion,gender).name, group, religion };
 }
@@ -705,7 +987,7 @@ function makeCharacter(rng:Rng, over:Partial<Character>={}):Character {
     : age>=ECON.umurPencen ? Math.round((1000+rng()*20000)*econMult)
     : Math.round((300+rng()*4000)*econMult);
   const traits = [...TRAITS12].sort(()=>rng()-0.5).slice(0,3);
-  const ident = over.name ? null : npcIdentity(rng,gender);
+  const ident = over.name ? null : npcIdentity(rng,gender,state);
   const npcNameFinal = over.name || ident!.name;
   const npcGroup = over.familyBg || ident?.group || "Melayu";
   const npcReligion:Religion = over.religion || ident?.religion
@@ -836,7 +1118,7 @@ function buildNpcRegistry():NpcRule[] {
     add("Keluarga",`${rel}: ${act}`,5,95,"tiada",act.includes("hulur")?"Pemurah":act.includes("bergaduh")?"Panas baran":"Peramah",
       0.3,eff,`${act} dengan ${rel}`,other);
   /* Pendidikan 80 = 10 laluan × 8 tindakan */
-  const eduPaths = ["Tadika","Sekolah Rendah","Sekolah Menengah","SPM","STPM","Matrikulasi","Asasi","Diploma","Ijazah","Sijil/TVET"];
+  const eduPaths = ["Tadika","Sekolah Rendah","Sekolah Menengah","SPM","STPM","Matrikulasi","Asasi","Diploma","Ijazah","Sijil Kemahiran"];
   const eduActs:[string,Record<string,number>][] = [
     ["daftar dan mula belajar",{pintar:2,disiplin:1}],["ulang kaji bersungguh",{pintar:3,disiplin:2,bahagia:-1}],
     ["ponteng / leka",{pintar:-1,disiplin:-2,bahagia:1}],["minta bantuan cikgu",{pintar:2,trust:1}],
@@ -856,7 +1138,7 @@ function buildNpcRegistry():NpcRule[] {
     add("Kerjaya",`${job.title}: ${act}`,18,59,need,act.includes("naik")?"Bercita-cita tinggi":"Rajin",
       act.includes("naik")?0.12:0.3,eff,`${act} sebagai ${job.title} (kelayakan ${job.qual})`);
   /* Kewangan 100 = 20 instrumen/tindakan × 5 konteks */
-  const finItems = ["Simpanan bank","Tabung kecemasan","KWSP sukarela","PTPTN","Hutang keluarga","Kad kredit","Pinjaman peribadi","Deposit rumah","Ansuran kereta","Ansuran motor","Modal bisnes","Pelaburan unit amanah","Emas","Insurans / takaful","Bajet bulanan","Duit raya / hadiah","Zakat / derma","Sewa rumah","Bil utiliti","Kos anak sekolah"];
+  const finItems = ["Simpanan bank","Tabung kecemasan","KWSP sukarela","PTPTN","Hutang keluarga","Kad kredit","Pinjaman peribadi","Deposit rumah","Ansuran kereta","Ansuran motor","Modal bisnes","Pelaburan unit amanah","Emas","Takaful","Bajet bulanan","Duit raya","Zakat","Sewa rumah","Bil utiliti","Kos anak sekolah"];
   const finCtx:[string,Record<string,number>][] = [
     ["masa gaji masuk",{disiplin:2,cash:150}],["masa sempit",{bahagia:-1,debt:150}],
     ["lepas dapat bonus",{bahagia:2,cash:250}],["bila hutang menekan",{disiplin:2,debt:-200}],
@@ -1013,8 +1295,10 @@ function tickNpc(c:Character, rng:Rng, counters:NpcCounters, detailed:boolean):s
   else c.kesihatan=clamp(c.kesihatan+rInt(rng,-1,2));
   c.bahagia=clamp(c.bahagia+(c.bahagia>65?-1:c.bahagia<45?2:rInt(rng,-2,2)));
   if (rng()<npcDeathRiskAge(c.age,c.kesihatan)){
+    /* punca ditentukan sekali ikut umur/kesihatan/kerja dan disimpan */
+    c.deathCause = npcDeathCauseFor(c.age,c.kesihatan,c.retired?null:c.job,rng);
     c.alive=false; c.deathAge=c.age; c.job=null; counters.deaths++;
-    pushHistory(c,"Meninggal dunia");
+    pushHistory(c,`Meninggal dunia — ${c.deathCause}`);
     return `${c.name} meninggal dunia pada umur ${c.age}`;
   }
   /* pendidikan */
@@ -1055,13 +1339,16 @@ function tickNpc(c:Character, rng:Rng, counters:NpcCounters, detailed:boolean):s
   if (c.age>=7 && c.age<18){
     /* duit poket ibu bapa masuk, kantin/alat tulis/mainan keluar; tunai terhad */
     const pocket=c.age<13?rInt(rng,240,900):rInt(rng,720,2400);
-    const spend=Math.round(pocket*(0.82+rng()*0.15));
+    const spend=Math.round(pocket*(0.52+rng()*0.22));
     c.cash+=pocket-spend;
     const cap=npcCashCap(c.age);
     if (c.cash>cap) c.cash=cap;                       // lebihan habis berbelanja
     c.lastIncome=pocket;
-    c.lastExpenses={"Makan":Math.round(spend*0.5),"Pendidikan":Math.round(spend*0.2),
-      "Transport":Math.round(spend*0.12),"Gaya hidup":spend-Math.round(spend*0.82)};
+    /* ibu bapa tanggung makan/sekolah/transport — duit poket untuk kantin & jajan */
+    c.lastExpenses={"Jajan kantin":Math.round(spend*0.55),
+      "Alat tulis":Math.round(spend*0.18),
+      "Mainan kecil":Math.round(spend*0.12),
+      "Lain-lain kecil":spend-Math.round(spend*0.85)};
   } else if (c.age<7){
     c.cash=Math.min(npcCashCap(c.age),c.cash);        // ibu bapa tanggung semua
     c.lastIncome=0; c.lastExpenses={};
@@ -1086,10 +1373,12 @@ function tickNpc(c:Character, rng:Rng, counters:NpcCounters, detailed:boolean):s
     const pendidikan=student?Math.round(living*0.22):0;
     const gaya=Math.max(0,living-rumah-makan-transport-bil-kesihatan-pendidikan);
     c.lastIncome=income;
-    c.lastExpenses={"Rumah / sewa":rumah,"Makan":makan,"Transport":transport,
+    c.lastExpenses={[c.assets.includes("Rumah")?"Ansuran rumah":"Sewa rumah"]:rumah,
+      "Makan":makan,"Transport":transport,
       "Bil dan telefon":bil,"Kesihatan":kesihatan,"Gaya hidup":gaya,
       ...(pendidikan>0?{"Pendidikan":pendidikan}:{}),
-      ...(childCost>0||c.marital==="Berkahwin"?{"Keluarga / anak":childCost+(c.marital==="Berkahwin"?3600:0)}:{})};
+      ...(childCost>0?{"Belanja anak":childCost+(c.marital==="Berkahwin"?3600:0)}
+        :c.marital==="Berkahwin"?{"Belanja pasangan":3600}:{})};
     let net=income-tax-living-childCost-(c.marital==="Berkahwin"?3600:0);
     if (net>0){ /* gaya hidup hanya daripada lebihan selepas buffer */
       const lifestyle=Math.max(0,Math.min(net*0.55,(c.cash+net-ECON.bufferTunai)*0.25));
@@ -1203,7 +1492,12 @@ function populationSpecs(g:Game):NpcSpec[] {
   const S = (relation:string,min:number,max:number,target:number,tier:"A"|"B"="B",weight=1):NpcSpec =>
     ({relation,tier,min:Math.max(0,min),max:Math.max(Math.max(0,min),max),target,weight});
   if (a<=6) return [
-    S("Datuk/Nenek",Math.max(50,a+45),86,2,"A"), S("Saudara rapat",24,56,2),
+    /* umur datuk/nenek ikut umur ibu bapa sebelah mereka:
+       ibu/bapa semasa + 22–38 tahun (umur masa ibu/bapa dilahirkan) */
+    S("Datuk/Nenek",
+      Math.min(g.mother.ageAtBirth,g.father.ageAtBirth)+a+22,
+      Math.max(g.mother.ageAtBirth,g.father.ageAtBirth)+a+38,2,"A"),
+    S("Saudara rapat",24,56,2),
     S("Sepupu",Math.max(0,a-2),a+7,1), S("Jiran keluarga",25,66,2), S("Jiran sebaya",Math.max(0,a-2),a+3,1)];
   if (a<=12) return [
     S("Kawan sekolah",Math.max(6,a-2),a+2,4), S("Jiran sebaya",Math.max(4,a-3),a+3,2),
@@ -1244,23 +1538,117 @@ function entrySpecs(g:Game):NpcSpec[] {
   return [S("Kenalan gig",18,58,4),S("Pelanggan tetap",25,68,3),S("Jiran",24,68,3),S("Kawan komuniti",22,68,2)];
 }
 function usedActiveNames(g:Game):Set<string> {
-  const used = new Set<string>([g.name,g.mother?.name,g.father?.name].filter(Boolean) as string[]);
-  if (g.friendMet) used.add(g.friend.name);
+  const used = reservedPersonNames(g);
   for (const n of g.npcs||[]) if (npcActive(n)) used.add(n.name);
   return used;
 }
-function uniqueNpcName(g:Game, rng:Rng, gender:string, relation:string, used:Set<string>,
-  opts?:{group?:NamaKumpulan;religion?:Religion}):string {
-  const family = FAMILY_RELATIONS.includes(relation);
-  for (let i=0;i<40;i++){
-    const group = opts?.group || (family ? familyGroupOf(g) : rPick(rng,NAMA_KUMPULAN));
-    const religion = opts?.religion || (family ? (g.religion||"lain-lain") : religionForGroup(group,rng));
-    const name = namedIdentity(rng,group,religion,gender).name;
-    if (!used.has(name)){ used.add(name); return name; }
+function familyGroupsOf(g:Game):{mother:NamaKumpulan;father:NamaKumpulan} {
+  const m = /Mak:\s*(\w+).*Ayah:\s*(\w+)/.exec(g.asalNama||"");
+  if (m && (NAMA_KUMPULAN as string[]).includes(m[1])
+      && (NAMA_KUMPULAN as string[]).includes(m[2]))
+    return {mother:m[1] as NamaKumpulan, father:m[2] as NamaKumpulan};
+  const one = familyGroupOf(g);
+  return {mother:one, father:one};
+}
+/* Nama diberi + patronimik seluruh keluarga terdekat pemain. */
+function familyForbiddenNames(g:Game, excludeId?:string):Set<string> {
+  const forbidden = new Set<string>();
+  const groups = familyGroupsOf(g);
+  for (const [full,group] of [[g.name,groups.father],[g.mother?.name,groups.mother],
+      [g.father?.name,groups.father]] as [string|undefined,NamaKumpulan][]){
+    if (!full) continue;
+    const p = parsePersonName(full,group);
+    reserveNames(forbidden,p.given,p.patronymic,p.surname);
   }
-  const fbGroup = opts?.group || familyGroupOf(g);
-  const fallback = `${givenForReligion(fbGroup,opts?.religion||g.religion||"lain-lain",gender,rInt(rng,0,5))} ${rInt(rng,2,99)}`;
-  used.add(fallback); return fallback;
+  for (const n of g.npcs||[]){
+    if (n.id===excludeId) continue;
+    if (!FAMILY_RELATIONS.includes(n.relationToPlayer) && g.spouseId!==n.id) continue;
+    const p = parsePersonName(n.name,
+      (NAMA_KUMPULAN as string[]).includes(n.familyBg) ? n.familyBg : undefined);
+    reserveNames(forbidden,p.given,p.patronymic,p.surname);
+  }
+  return forbidden;
+}
+function uniqueNpcName(g:Game, rng:Rng, gender:string, relation:string, used:Set<string>,
+  opts?:{group?:NamaKumpulan;religion?:Religion;forbidden?:Set<string>;
+    forcedGiven?:string;forcedPatronymic?:string;forcedSurname?:string;
+    givenPool?:string[]}):string {
+  const family = FAMILY_RELATIONS.includes(relation);
+  const group = opts?.group || (family ? familyGroupOf(g) : groupForState(g.state,rng));
+  const religion = opts?.religion || (family ? (g.religion||"lain-lain") : religionForGroup(group,rng));
+  const forbidden = opts?.forbidden || (family ? familyForbiddenNames(g) : new Set<string>());
+  for (let i=0;i<64;i++){
+    const built = buildPersonName(group,religion,gender,new Set(forbidden),rng,{
+      givenPool:opts?.givenPool, forcedGiven:opts?.forcedGiven,
+      forcedPatronymic:opts?.forcedPatronymic, forcedSurname:opts?.forcedSurname,
+      childOfFather:!!opts?.forcedPatronymic && group==="Sabah",
+    });
+    if (!used.has(built.full)){ used.add(built.full); return built.full; }
+    /* nama penuh berulang: reserve nama diberi itu dan cuba lain,
+       kecuali nama diberi memang dipaksa (datuk ikut patronimik) */
+    if (!opts?.forcedGiven) reserveNames(forbidden,built.given);
+    else reserveNames(forbidden,built.patronymic,built.surname);
+  }
+  const built = buildPersonName(group,religion,gender,new Set(forbidden),rng,{
+    givenPool:opts?.givenPool, forcedGiven:opts?.forcedGiven,
+    forcedPatronymic:opts?.forcedPatronymic, forcedSurname:opts?.forcedSurname,
+    childOfFather:!!opts?.forcedPatronymic && group==="Sabah"});
+  used.add(built.full); return built.full;
+}
+/* Nama NPC keluarga yang dimaterialkan kemudian mesti ikut nama
+   yang sudah tersimpan: datuk sebelah Mak/Ayah nama diberinya ialah
+   patronimik Mak/Ayah; anak/cucu patronimiknya nama diberi bapa. */
+function familyNpcNameOpts(g:Game, relation:string, gender:string,
+  grandparentSide?:"Mak"|"Ayah"):Parameters<typeof uniqueNpcName>[5] {
+  const groups = familyGroupsOf(g);
+  const forbidden = familyForbiddenNames(g);
+  if (relation==="Datuk/Nenek"){
+    const side = grandparentSide||"Mak";
+    const parent = side==="Mak" ? g.mother : g.father;
+    const group = side==="Mak" ? groups.mother : groups.father;
+    const parsed = parsePersonName(parent?.name||"",group);
+    const spouse = (g.npcs||[]).find(n=>n.relationToPlayer==="Datuk/Nenek"
+      && n.grandparentSide===side && npcActive(n));
+    if (spouse) reserveNames(forbidden,givenPartOf(spouse.name,group),
+      parsePersonName(spouse.name,group).patronymic);
+    if (gender==="Lelaki" && parsed.patronymic){
+      forbidden.delete(nameKey(parsed.patronymic)); /* itu nama dia sendiri */
+      return {group, religion:parent?.religion||g.religion||"lain-lain",
+        forbidden, forcedGiven:parsed.patronymic,
+        givenPool:fatherFirstPool(group,parent?.religion||g.religion||"lain-lain")};
+    }
+    if (gender==="Lelaki" && parsed.surname)
+      return {group, religion:parent?.religion||g.religion||"lain-lain",
+        forbidden, forcedSurname:parsed.surname,
+        givenPool:fatherFirstPool(group,parent?.religion||g.religion||"lain-lain")};
+    return {group, religion:parent?.religion||g.religion||"lain-lain", forbidden,
+      givenPool:motherGivenPool(group,parent?.religion||g.religion||"lain-lain")};
+  }
+  if (relation==="Anak"){
+    const spouse=(g.npcs||[]).find(n=>n.id===g.spouseId);
+    const fatherName = g.gender==="Lelaki" ? g.name : spouse?.name;
+    const fatherGroup = g.gender==="Lelaki" ? groups.father
+      : (spouse && (NAMA_KUMPULAN as string[]).includes(spouse.familyBg)
+        ? spouse.familyBg as NamaKumpulan : groups.father);
+    const fp = parsePersonName(fatherName||"",fatherGroup);
+    return {group:fatherGroup, forbidden,
+      forcedPatronymic:fp.given||undefined,
+      forcedSurname:fatherGroup==="Cina" ? fp.surname||undefined : undefined};
+  }
+  if (relation==="Cucu"){
+    const son=(g.npcs||[]).find(n=>n.relationToPlayer==="Anak"
+      && n.gender==="Lelaki" && npcActive(n) && n.age>=18);
+    if (son) return {group:groups.father, forbidden,
+      forcedPatronymic:givenPartOf(son.name,groups.father)};
+    return {group:groups.father, forbidden};
+  }
+  if (relation==="Adik-beradik"){
+    const fp = parsePersonName(g.father?.name||"",groups.father);
+    return {group:groups.father, forbidden,
+      forcedPatronymic:fp.given||undefined,
+      forcedSurname:groups.father==="Cina" ? fp.surname||undefined : undefined};
+  }
+  return {group:groups.father, forbidden};
 }
 function adjustNpcRole(npc:Character, relation:string, rng:Rng){
   if (npc.age<18){ npc.job=null; npc.salary=0; npc.formal=false; npc.retired=false;
@@ -1292,13 +1680,30 @@ function adjustNpcRole(npc:Character, relation:string, rng:Rng){
   npc.cash=Math.min(npcCashCap(npc.age),Math.max(0,npc.cash));
 }
 function makeNpcForRelation(g:Game, spec:NpcSpec, rng:Rng, via:string):Character {
-  const gender = rng()<0.5?"Lelaki":"Perempuan";
-  const age = rInt(rng,spec.min,spec.max);
+  let gender = rng()<0.5?"Lelaki":"Perempuan";
+  let age = rInt(rng,spec.min,spec.max);
+  let grandparentSide:"Mak"|"Ayah"|undefined;
+  if (spec.relation==="Datuk/Nenek"){
+    /* pasangan datuk/nenek ialah pasangan sebelah yang sama:
+       orang kedua ikut sebelah orang pertama, jantina bertentangan,
+       dan umur ikut umur ibu/bapa sebelah itu + 22–38 tahun. */
+    const existing=(g.npcs||[]).filter(n=>n.relationToPlayer==="Datuk/Nenek"&&npcActive(n));
+    const spouse=existing.length===1?existing[0]:undefined;
+    grandparentSide=spouse?.grandparentSide||(rng()<0.5?"Mak":"Ayah");
+    if (spouse) gender=spouse.gender==="Perempuan"?"Lelaki":"Perempuan";
+    const parentAge=(grandparentSide==="Mak"?g.mother.ageAtBirth:g.father.ageAtBirth)+g.age;
+    age=spouse
+      ? Math.max(parentAge+22,Math.min(parentAge+38,spouse.age+rInt(rng,-4,4)))
+      : parentAge+rInt(rng,22,38);
+  }
   const used = usedActiveNames(g);
   const family = FAMILY_RELATIONS.includes(spec.relation);
-  const npcGroup = family ? familyGroupOf(g) : rPick(rng,NAMA_KUMPULAN);
-  const npcReligion:Religion = family ? (g.religion||"lain-lain") : religionForGroup(npcGroup,rng);
-  const name = uniqueNpcName(g,rng,gender,spec.relation,used,{group:npcGroup,religion:npcReligion});
+  const familyOpts = family ? familyNpcNameOpts(g,spec.relation,gender,grandparentSide) : undefined;
+  const npcGroup = familyOpts?.group || (family ? familyGroupOf(g) : groupForState(g.state,rng));
+  const npcReligion:Religion = familyOpts?.religion
+    || (family ? (g.religion||"lain-lain") : religionForGroup(npcGroup,rng));
+  const name = uniqueNpcName(g,rng,gender,spec.relation,used,
+    {...familyOpts,group:npcGroup,religion:npcReligion});
   const closeness = spec.relation==="Datuk/Nenek"||spec.relation==="Cucu" ? rInt(rng,55,80)
     : family ? rInt(rng,42,68)
     : spec.relation==="Crush" ? rInt(rng,38,55)
@@ -1307,6 +1712,7 @@ function makeNpcForRelation(g:Game, spec:NpcSpec, rng:Rng, via:string):Character
   g.npcCounter=(g.npcCounter||0)+1;
   const npc = makeCharacter(rng,{name,gender,age,state:g.state,birthState:g.state,
     familyBg:npcGroup, religion:npcReligion,
+    ...(grandparentSide?{grandparentSide}:{}),
     ...(family||spec.relation.startsWith("Jiran")?{familyEcon:g.family}:{}),
     tier:spec.tier,relationToPlayer:spec.relation,closeness,trust});
   npc.id=`npc-${g.seed||0}-${g.npcCounter}-${Math.floor(rng()*1e9).toString(36)}`;
@@ -1331,7 +1737,10 @@ function linkNpcToPeer(g:Game, npc:Character, rng:Rng){
     || (FAMILY_RELATIONS.includes(n.relationToPlayer)&&FAMILY_RELATIONS.includes(npc.relationToPlayer)));
   const peer=rPick(rng,sameCtx.length?sameCtx:peers);
   const kind = FAMILY_RELATIONS.includes(npc.relationToPlayer)&&FAMILY_RELATIONS.includes(peer.relationToPlayer)
-    ? "Saudara" : npc.relationToPlayer==="Rakan sekerja"||peer.relationToPlayer==="Rakan sekerja"
+    ? (peer.age-npc.age>=12 ? (peer.gender==="Perempuan"?"Makcik":"Pakcik")
+      : npc.age-peer.age>=12 ? `Anak saudara ${peer.gender==="Perempuan"?"perempuan":"lelaki"}`
+      : "Sepupu")
+    : npc.relationToPlayer==="Rakan sekerja"||peer.relationToPlayer==="Rakan sekerja"
     ? "Rakan sekerja" : npc.relationToPlayer.startsWith("Jiran")&&peer.relationToPlayer.startsWith("Jiran")
     ? "Jiran" : npc.relationToPlayer==="Kawan sekolah"&&peer.relationToPlayer==="Kawan sekolah"
     ? "Kawan sekolah" : "Kawan";
@@ -1413,15 +1822,55 @@ function ensureNpcPopulation(g:Game, rng:Rng, fillLimit=Infinity):Character[] {
         pushMemory(sp,"Percintaan","Masuk Islam sebelum berkahwin dengan pemain",3); }
     }
   }
+  /* Datuk/nenek simpanan lama: sebelah ditetapkan sekali (pasangan
+     berlainan jantina kekal sebelah yang sama) dan umur diselaraskan
+     dengan umur ibu/bapa sebelah mereka + 22–38 tahun. Selepas ini
+     label dan umur tidak bertukar setiap muat. */
+  const grandparents=g.npcs.filter(n=>n.relationToPlayer==="Datuk/Nenek");
+  if (grandparents.length){
+    const parentAgeOf=(side:"Mak"|"Ayah")=>
+      (side==="Mak"?g.mother.ageAtBirth:g.father.ageAtBirth)+g.age;
+    const sideSet=(n:Character)=>n.grandparentSide==="Mak"||n.grandparentSide==="Ayah";
+    if (grandparents.length===2&&grandparents[0].gender!==grandparents[1].gender){
+      const known=grandparents.find(sideSet)?.grandparentSide;
+      const avgAge=(grandparents[0].age+grandparents[1].age)/2;
+      const side=known||(Math.abs(avgAge-parentAgeOf("Mak")-30)
+        <=Math.abs(avgAge-parentAgeOf("Ayah")-30)?"Mak":"Ayah");
+      for (const n of grandparents) n.grandparentSide=side;
+    }
+    grandparents.forEach((n,i)=>{
+      if (!sideSet(n)){
+        let h=0; const key=String(n.id)+n.name;
+        for (let j=0;j<key.length;j++) h=(h*31+key.charCodeAt(j))>>>0;
+        n.grandparentSide=h%2?"Ayah":"Mak";
+        /* dua datuk atau dua nenek tidak boleh sebelah yang sama */
+        const clash=grandparents.slice(0,i).some(o=>o.gender===n.gender
+          &&o.grandparentSide===n.grandparentSide);
+        if (clash) n.grandparentSide=n.grandparentSide==="Mak"?"Ayah":"Mak";
+      }
+      const parentAge=parentAgeOf(n.grandparentSide as "Mak"|"Ayah");
+      if (n.alive){
+        n.age=Math.max(parentAge+22,Math.min(parentAge+38,n.age));
+      } else if (n.deathAge!==null&&n.deathAge!==undefined){
+        /* umur meninggal tidak boleh melebihi had sebelah keluarga;
+           had bawah tidak dipaksa sebab dia mungkin meninggal lama dulu */
+        n.deathAge=Math.min(n.deathAge,parentAge+38);
+        n.age=n.deathAge;
+      }
+    });
+  }
   reclassifyInvalidRelations(g);
   refreshRelationLabels(g);
   /* nama aktif tidak berulang — nama pendua dijana semula, hidup tidak direset */
-  const used=new Set<string>([g.name,g.mother?.name,g.father?.name].filter(Boolean) as string[]);
-  if (g.friendMet) used.add(g.friend.name);
+  const used=reservedPersonNames(g);
   for (const n of g.npcs){
     if (!npcActive(n)) continue;
     if (used.has(n.name)){
-      n.name=uniqueNpcName(g,rng,n.gender,n.relationToPlayer,used);
+      n.name=uniqueNpcName(g,rng,n.gender,n.relationToPlayer,used,
+        FAMILY_RELATIONS.includes(n.relationToPlayer)
+          ? familyNpcNameOpts(g,n.relationToPlayer,n.gender,n.grandparentSide)
+          : {group:(NAMA_KUMPULAN as string[]).includes(n.familyBg)
+              ? n.familyBg as NamaKumpulan : undefined, religion:n.religion});
       if (g.spouseId===n.id) g.flags.nama_pasangan=n.name;
     } else used.add(n.name);
   }
@@ -1493,7 +1942,7 @@ function npcGroupOf(n:Character):string {
   if (FAMILY_RELATIONS.includes(r)) return "Keluarga";
   if (r.startsWith("Jiran")) return "Jiran";
   if (["Kawan sekolah","Cikgu","Jurulatih","Kawan kuliah","Pensyarah","Rakan sekerja","Bos",
-       "Bekas rakan sekerja","Bekas bos","Kenalan gig","Pelanggan tetap"].includes(r)) return "Sekolah / Kerja";
+       "Bekas rakan sekerja","Bekas bos","Kenalan gig","Pelanggan tetap"].includes(r)) return "Sekolah dan kerja";
   if (r.startsWith("Kawan")||r==="Crush"||r==="Rakan serumah") return "Kawan";
   return "Kenalan";
 }
@@ -1521,7 +1970,13 @@ function npcRelationViolation(g:Game, n:Character):string|null {
   if ((r==="Kenalan gig"||r==="Pelanggan tetap")&&g.age<18) return `${n.name}: kenalan kerja untuk kanak-kanak`;
   if (r==="Anak"&&n.age>g.age-16) return `${n.name}: umur anak tidak masuk akal`;
   if (r==="Cucu"&&(n.age>=18||g.age<40)) return `${n.name}: umur cucu tidak masuk akal`;
-  if (r==="Datuk/Nenek"&&n.age<g.age+35) return `${n.name}: datuk/nenek terlalu muda`;
+  if (r==="Datuk/Nenek"){
+    if (n.grandparentSide!=="Mak"&&n.grandparentSide!=="Ayah")
+      return `${n.name}: sebelah datuk/nenek tidak ditetapkan`;
+    const parentAge=(n.grandparentSide==="Mak"?g.mother.ageAtBirth:g.father.ageAtBirth)+g.age;
+    if (n.alive&&(n.age<parentAge+22||n.age>parentAge+38))
+      return `${n.name}: umur datuk/nenek tidak ikut umur ibu bapa sebelah ${n.grandparentSide}`;
+  }
   if (r==="Sepupu"&&diff>28) return `${n.name}: sepupu beza umur terlalu besar`;
   return null;
 }
@@ -1529,13 +1984,50 @@ function validateNpcPopulation(g:Game):{violations:number;detail:string} {
   const active=(g.npcs||[]).filter(npcActive);
   const problems:string[]=[];
   const ids=new Set<string>(), names=new Set<string>();
+  const reserved=reservedPersonNames(g);
   for (const n of active){
     if (ids.has(n.id)) problems.push(`id berulang ${n.id}`); ids.add(n.id);
+    if (reserved.has(n.name)) problems.push(`nama NPC sama pemain/keluarga: ${n.name}`);
     if (names.has(n.name)) problems.push(`nama aktif berulang ${n.name}`); names.add(n.name);
     const v=npcRelationViolation(g,n); if (v) problems.push(v);
     if (n.cash>npcCashCap(n.age)) problems.push(`${n.name}: tunai kanak-kanak melebihi had`);
     if (n.job&&n.salary>npcSalaryCap(n.job)) problems.push(`${n.name}: gaji bulanan tidak munasabah`);
     if (n.age<18&&n.job) problems.push(`${n.name}: kanak-kanak ada kerja tetap`);
+    const parsed=parsePersonName(n.name,
+      (NAMA_KUMPULAN as string[]).includes(n.familyBg) ? n.familyBg : undefined);
+    if (parsed.patronymic && nameKey(parsed.patronymic)===nameKey(parsed.given))
+      problems.push(`${n.name}: nama diberi sama dengan patronimik sendiri`);
+    if (n.relationToPlayer==="Datuk/Nenek" && n.gender==="Lelaki"){
+      const parent=n.grandparentSide==="Ayah" ? g.father : g.mother;
+      const pp=parsePersonName(parent?.name||"");
+      if (pp.patronymic && nameKey(parsed.given)!==nameKey(pp.patronymic))
+        problems.push(`${n.name}: datuk tidak ikut patronimik tersimpan ${pp.patronymic}`);
+    }
+  }
+  { /* nama diberi keluarga terdekat tidak berulang */
+    const groups=familyGroupsOf(g);
+    const core:[string,string|undefined][]=[
+      ["watak",givenPartOf(g.name,groups.father)],
+      ["Mak",givenPartOf(g.mother?.name||"",groups.mother)],
+      ["Ayah",givenPartOf(g.father?.name||"",groups.father)],
+      ...active.filter(n=>["Adik-beradik","Anak","Cucu","Datuk/Nenek","Pasangan"]
+          .includes(n.relationToPlayer)||g.spouseId===n.id)
+        .map(n=>[n.relationToPlayer,givenPartOf(n.name,
+          (NAMA_KUMPULAN as string[]).includes(n.familyBg)?n.familyBg:undefined)] as [string,string]),
+    ];
+    const seenGiven=new Map<string,string>();
+    for (const [who,given] of core){
+      if (!given) continue;
+      const k=nameKey(given);
+      if (seenGiven.has(k)) problems.push(`nama diberi keluarga berulang: ${given} (${seenGiven.get(k)}/${who})`);
+      else seenGiven.set(k,who);
+    }
+    const mp=parsePersonName(g.mother?.name||"",groups.mother);
+    const fp=parsePersonName(g.father?.name||"",groups.father);
+    if (mp.patronymic && nameKey(mp.patronymic)===nameKey(fp.given))
+      problems.push("patronimik Mak sama dengan Ayah");
+    if (mp.patronymic && fp.patronymic && nameKey(mp.patronymic)===nameKey(fp.patronymic))
+      problems.push("datuk sebelah Mak sama dengan datuk sebelah Ayah");
   }
   const a=active.filter(n=>n.tier==="A").length, b=active.filter(n=>n.tier==="B").length;
   if (a>TIER_A_CAP) problems.push(`Tier A ${a}>${TIER_A_CAP}`);
@@ -1597,20 +2089,298 @@ function npcPeerDynamics(g:Game, rng:Rng){
     if (b.relations.length>20) b.relations.splice(1,b.relations.length-20);
   }
 }
+/* ===== Peraturan nama dalam log cerita =====
+   Orang pinggiran (jiran, cikgu, pensyarah, bos, rakan sekerja,
+   kenalan, pelanggan, jurulatih, kawan komuniti) disebut peranan
+   sahaja, tanpa nama langsung. Orang rapat teras (adik-beradik,
+   kawan rapat, pasangan, anak, cucu, sepupu yang memang rapat)
+   disebut peranan + nama pertama sahaja. Mak/Ayah/Datuk/Nenek
+   peranan sahaja. Nama penuh bin/binti hanya pada log kelahiran,
+   kad watak dan panel Hubungan — bukan ayat cerita tahunan. */
+function firstNameOf(name:string):string {
+  const clean = String(name||"").replace(/\s+(bin|binti|a\/l|a\/p|Anak|ak)\s+.*$/i,"").trim();
+  const tokens = clean.split(/\s+/).filter(Boolean);
+  if (!tokens.length) return "";
+  if (tokens.length>1 && ["Tan","Lim","Chong","Wong","Lee","Lau"].includes(tokens[0]))
+    return tokens[1];
+  return tokens[0];
+}
+function isCoreNpc(g:Game, c:Character):boolean {
+  const rel = c.relationToPlayer;
+  if (g.spouseId===c.id) return true;
+  if (["Adik-beradik","Anak","Cucu","Pasangan"].includes(rel)) return true;
+  if (rel==="Sepupu") return c.closeness>=60;
+  if (rel.startsWith("Kawan") && rel!=="Kawan komuniti") return c.closeness>=65;
+  if (rel==="Rakan serumah") return c.closeness>=70;
+  return false;
+}
+/* Label hubungan yang pemain baca mesti spesifik: datuk/nenek ada
+   jantina dan sebelah keluarga, adik-beradik jadi Abang/Kakak/Adik
+   ikut umur dan jantina, saudara rapat jadi Makcik/Pakcik ikut
+   generasi. Label dalaman kod kekal, teks paparan tidak kabur. */
+function grandparentLabel(c:Character):string {
+  return `${c.gender==="Perempuan"?"Nenek":"Datuk"} sebelah ${c.grandparentSide||"Mak"}`;
+}
+function siblingLabel(g:Game, c:Character):string {
+  if (c.age>g.age) return c.gender==="Perempuan"?"Kakak":"Abang";
+  return `Adik ${c.gender==="Perempuan"?"perempuan":"lelaki"}`;
+}
+function saudaraLabel(g:Game, c:Character):string {
+  const diff=c.age-g.age;
+  if (diff>=12) return c.gender==="Perempuan"?"Makcik":"Pakcik";
+  if (diff<=-12) return `Anak saudara ${c.gender==="Perempuan"?"perempuan":"lelaki"}`;
+  return "Sepupu";
+}
+function specificRelationLabel(g:Game, c:Character):string {
+  switch(c.relationToPlayer){
+    case "Datuk/Nenek": return grandparentLabel(c);
+    case "Adik-beradik": return siblingLabel(g,c);
+    case "Saudara rapat": return saudaraLabel(g,c);
+    default: return c.relationToPlayer;
+  }
+}
+/* Orang sebenar yang menjaga pemain sekarang — bukan "Mak/Ayah"
+   atau "Penjaga/keluarga" yang belum diputuskan. */
+function guardianLabel(g:Game):string {
+  if (g.mother?.alive) return "Mak";
+  if (g.father?.alive) return "Ayah";
+  const gp=(g.npcs||[]).find(n=>n.relationToPlayer==="Datuk/Nenek"&&npcActive(n));
+  if (gp) return `${grandparentLabel(gp)} kau`;
+  const saudara=(g.npcs||[]).find(n=>n.relationToPlayer==="Saudara rapat"&&npcActive(n));
+  if (saudara) return `${saudaraLabel(g,saudara)} kau`;
+  return "keluarga";
+}
+function parentPairLabel(g:Game):string {
+  if (g.mother?.alive&&g.father?.alive) return "Mak dan Ayah";
+  return guardianLabel(g);
+}
+function npcRoleLabel(c:Character, g?:Game):string {
+  const rel = c.relationToPlayer;
+  if (rel==="Jiran sebaya") return "jiran sebaya kau";
+  if (rel.startsWith("Jiran")) return "jiran sebelah kau";
+  switch(rel){
+    case "Cikgu": return "cikgu kau";
+    case "Pensyarah": return "pensyarah kau";
+    case "Bos": case "Bekas bos": return "bos kau";
+    case "Rakan sekerja": case "Bekas rakan sekerja": return "rakan sekerja kau";
+    case "Pelanggan tetap": return "pelanggan tetap kau";
+    case "Jurulatih": return "jurulatih kau";
+    case "Kawan komuniti": return "kawan komuniti kau";
+    case "Datuk/Nenek": return `${grandparentLabel(c)} kau`;
+    case "Adik-beradik": return g?`${siblingLabel(g,c)} kau`:"adik kau";
+    case "Saudara rapat": return g?`${saudaraLabel(g,c)} kau`:"makcik kau";
+    case "Sepupu": return "sepupu kau";
+    case "Anak": return "anak kau";
+    case "Cucu": return "cucu kau";
+    case "Pasangan": return "pasangan kau";
+    case "Kawan sekolah": case "Crush": return "kawan sekolah kau";
+    case "Kawan kuliah": return "kawan kuliah kau";
+    case "Kawan aktiviti": return "kawan aktiviti kau";
+    case "Kawan lama": return "kawan lama kau";
+    case "Rakan serumah": return "rakan serumah kau";
+    case "Kenalan pasangan": return "kenalan pasangan kau";
+    default: return "kenalan kau";
+  }
+}
+const capFirst = (s:string) => s.charAt(0).toUpperCase()+s.slice(1);
+const lowFirst = (s:string) => s.charAt(0).toLowerCase()+s.slice(1);
+/* Subjek ayat cerita: orang rapat teras "Sepupu kau, Aina",
+   orang pinggiran "Jiran sebelah kau" — tiada nama langsung. */
+function npcStorySubject(g:Game, c:Character):string {
+  const rel = c.relationToPlayer;
+  if (isCoreNpc(g,c)){
+    const role = rel==="Pasangan"||g.spouseId===c.id ? "Pasangan kau"
+      : rel==="Adik-beradik" ? `${siblingLabel(g,c)} kau`
+      : rel==="Anak" ? "Anak kau"
+      : rel==="Cucu" ? "Cucu kau"
+      : rel==="Sepupu" ? "Sepupu kau"
+      : "Kawan rapat kau";
+    return `${role}, ${firstNameOf(c.name)}`;
+  }
+  return capFirst(npcRoleLabel(c,g));
+}
+/* Kenalan baharu masuk hidup pemain: peranan sahaja, ayat ringkas. */
+function npcEntryStory(g:Game, c:Character):string {
+  const rel = c.relationToPlayer;
+  if (rel.startsWith("Jiran"))
+    return "Ada jiran baharu berpindah masuk dekat rumah kau tahun ni.";
+  switch(rel){
+    case "Cikgu": return "Kau mula kenal cikgu baharu di sekolah tahun ni.";
+    case "Pensyarah": return "Kau mula kenal pensyarah baharu di tempat belajar tahun ni.";
+    case "Bos": return "Bos baharu masuk tempat kerja kau tahun ni.";
+    case "Rakan sekerja": return "Ada rakan sekerja baharu masuk tempat kerja kau tahun ni.";
+    case "Kenalan gig": return "Kau berkenalan dengan kenalan baharu masa buat kerja sambilan tahun ni.";
+    case "Pelanggan tetap": return "Ada pelanggan tetap baharu yang mula kenal muka kau tahun ni.";
+    case "Kawan sekolah": return "Kau berkenalan dengan kawan baharu di sekolah tahun ni.";
+    case "Crush": return "Ada kawan sekolah yang mula buat kau segan-segan tahun ni.";
+    case "Rakan serumah": return "Rakan serumah baharu masuk rumah sewa kau tahun ni.";
+    case "Jurulatih": return "Jurulatih baharu mula latih pasukan kau tahun ni.";
+    case "Datuk/Nenek": return `${grandparentLabel(c)} kau mula rapat dengan keluarga kau tahun ni.`;
+    case "Sepupu": case "Saudara rapat":
+      return `${capFirst(npcRoleLabel(c,g))} mula rapat dengan keluarga kau tahun ni.`;
+    default:
+      if (isCoreNpc(g,c)) return `${npcStorySubject(g,c)} mula rapat dengan kau tahun ni.`;
+      if (rel.startsWith("Kawan")) return "Kau berkenalan dengan kawan baharu tahun ni.";
+      return `Kau berkenalan dengan ${npcRoleLabel(c,g)} tahun ni.`;
+  }
+}
+/* Nota notable enjin NPC ditulis semula dari sudut pemain.
+   Berita orang pinggiran yang tidak kena pada hidup pemain
+   (bercerai, naik pangkat, beli rumah, berpindah jauh) tidak masuk
+   log langsung — kekal dalam rekod NPC/panel Dunia. Berita keluarga
+   untuk pemain kanak-kanak disampaikan melalui Mak/Ayah. */
+function npcNotableStory(g:Game, c:Character, note:string):string|null {
+  const rel = c.relationToPlayer;
+  const core = isCoreNpc(g,c);
+  const subj = npcStorySubject(g,c);
+  const parent = g.mother?.alive ? "Mak" : g.father?.alive ? "Ayah" : null;
+  const familyCore = core && ["Adik-beradik","Sepupu","Cucu"].includes(rel);
+  const via = g.age<13 && parent && familyCore;
+  const S = via ? `${parent} cerita ${lowFirst(subj)}` : subj;
+  if (/meninggal dunia/.test(note)){
+    if (!core && rel!=="Datuk/Nenek") return null;
+    /* kematian orang rapat: orang spesifik + kesan pada pemain,
+       dan ayat ini jadi perenggan sendiri dalam log tahunan */
+    const kesan = rel==="Datuk/Nenek"
+      ? (g.age<7 && parent
+          ? `Kau pegang tangan ${parent} sepanjang hari tu, dan rumah kampung terasa sunyi sangat.`
+          : "Masa semua orang berkumpul di rumah kampung, kerusi tempat dia selalu duduk kosong je.")
+      : rel==="Adik-beradik"
+      ? "Rumah terasa sunyi lain macam lepas tu, dan kau asyik teringat suara dia."
+      : rel==="Anak" ? "Tiada ayat yang cukup untuk benda ni. Kau ambil masa berkabung betul-betul."
+      : rel==="Cucu" ? "Kau simpan gambar dia elok-elok dan sebut nama dia dalam doa tiap malam."
+      : rel==="Pasangan" ? "Rumah terasa sunyi lain macam, dan rutin berdua yang biasa tu tiba-tiba tiada."
+      : "Kau teringat semua borak dan gelak korang, dan rasa kehilangan tu datang bergelombang.";
+    return `${subj} meninggal dunia tahun ni pada umur ${c.age}.${c.deathCause?` ${c.deathCause}`:""} ${kesan}`;
+  }
+  if (/berpindah dari/.test(note)){
+    if (!core) return null; /* orang pinggiran berpindah keluar: tiada ayat */
+    const dest = /berpindah dari .+ ke (.+)$/.exec(note)?.[1] || "tempat lain";
+    const tail = rel==="Pasangan"||rel==="Anak"
+      ? "dan kau kena susun semula rutin hidup kau"
+      : rel==="Cucu" ? "dan rumah terasa sunyi sikit lepas tu"
+      : "lepas ni mungkin jumpa masa raya je";
+    return `${S} berpindah ke ${dest} tahun ni — ${tail}.`;
+  }
+  if (/berkahwin/.test(note)){
+    if (!core || rel==="Pasangan") return null;
+    return `${S} baru berkahwin tahun ni${g.age>=13?", dan kau tumpang gembira tengok dia":""}.`;
+  }
+  if (/berpisah baik-baik/.test(note)){
+    if (!core || g.age<16) return null;
+    return `${subj} dan pasangannya berpisah baik-baik tahun ni pasal soal agama. Kau dengar je, tak masuk campur.`;
+  }
+  if (/bercerai/.test(note)){
+    if (!core || g.age<16) return null;
+    return `${subj} bercerai tahun ni. Kau tanya khabar dan dengar je dulu, tak banyak soal.`;
+  }
+  if (/dapat anak/.test(note)){
+    if (!core || rel==="Pasangan") return null;
+    return `${S} baru dapat anak tahun ni${g.age>=13?", dan kau sempat ziarah tengok bayi dia":""}.`;
+  }
+  if (/tamat SPM/.test(note)){
+    if (!core) return null;
+    return `${S} tamat SPM tahun ni${familyCore?", dan orang rumah sibuk tanya rancangan dia lepas ni":""}.`;
+  }
+  if (/bersara/.test(note)){
+    if (rel==="Cikgu" && g.age<=17)
+      return "Cikgu kau bersara tahun ni, dan kelas terasa lain sikit lepas tu.";
+    if (rel==="Pensyarah" && g.studying)
+      return "Pensyarah kau bersara tahun ni, dan kelas dia diambil alih orang baharu.";
+    if (!core && rel!=="Datuk/Nenek") return null;
+    return rel==="Datuk/Nenek"
+      ? `${subj} dah lama bersara dan hidupnya perlahan sekarang — pagi-pagi dia duduk di beranda tengok orang lalu.`
+      : `${subj} bersara tahun ni dan mula hidup lebih perlahan.`;
+  }
+  if (/dapat kerja/.test(note)){
+    if (!core) return null;
+    return `${S} mula kerja tahun ni${c.job?` sebagai ${c.job}`:""}.`;
+  }
+  if (/berhenti kerja|dibuang kerja/.test(note)){
+    if (rel==="Bos" && g.job && g.age>=18)
+      return "Bos kau bertukar tahun ni — orang baharu ambil alih, dan semua orang tengah sesuaikan diri.";
+    if (rel==="Rakan sekerja" && g.job && g.age>=18)
+      return "Seorang rakan sekerja kau berhenti tahun ni, dan meja sebelah kau kosong beberapa minggu.";
+    if (!core || g.age<16) return null;
+    return /dibuang/.test(note)
+      ? `${subj} hilang kerja tahun ni. Kau tanya khabar dan dengar je dulu.`
+      : `${subj} berhenti kerja tahun ni dan tengah fikir langkah seterusnya.`;
+  }
+  if (/naik pangkat/.test(note)){
+    if (!core || (g.age<13 && !via)) return null;
+    return via ? `${S} baru naik pangkat tahun ni.`
+      : `${subj} naik pangkat tahun ni. Kau ucap tahniah dan tumpang bangga.`;
+  }
+  if (/mulakan perniagaan/.test(note)){
+    if (!core || (g.age<13 && !via)) return null;
+    return `${S} baru mulakan perniagaan sendiri tahun ni.`;
+  }
+  if (/beli rumah/.test(note)){
+    if (!core || (g.age<13 && !via)) return null;
+    return via ? `${S} baru beli rumah tahun ni.`
+      : `${subj} beli rumah tahun ni, dan kau sempat singgah tengok tempat baharu dia.`;
+  }
+  return null;
+}
+/* Pool ayat hidup NPC: nama pertama hanya orang rapat teras,
+   orang pinggiran peranan sahaja. Ayat ikut umur NPC juga —
+   "kurang sihat, jaga makan" dan "nampak penat" bukan untuk
+   kawan sebaya kanak-kanak. */
+function npcLifePool(g:Game, c:Character):string[] {
+  const rel = c.relationToPlayer;
+  const subj = npcStorySubject(g,c);
+  const interest = c.interests?.[0] || "hobi dia";
+  const pool:string[] = [];
+  if (g.age<13){
+    if (c.age<=17) pool.push(
+      `${subj} main dengan kau sampai petang dan kongsi jajan masa rehat.`,
+      `${subj} cerita pasal ${interest} dengan mata bersinar — kau dengar sampai habis.`);
+    else pool.push(
+      `${subj} tegur kau mesra bila jumpa dan tanya pasal sekolah.`,
+      `${subj} cerita pasal ${interest} dan kau dengar sambil makan kuih yang dia hulur.`);
+    if (isCoreNpc(g,c) && c.age>17)
+      pool.push(`${subj} nampak penat kebelakangan ni, tapi tetap senyum bila jumpa kau.`);
+  } else {
+    pool.push(`${subj} cerita pasal ${interest} dengan mata bersinar — lama tak nampak dia seceria tu.`);
+    if (c.age>=18) pool.push(
+      `${subj} mula berkebun di belakang rumah dan asyik tunjuk pokok dia bila jumpa.`,
+      `Jiran kawasan kau buat kenduri kecil dan ${lowFirst(subj)} antara yang paling sibuk tolong.`);
+    if (c.age>=25) pool.push(
+      `${subj} nampak penat kebelakangan ni, tapi tetap senyum bila jumpa.`,
+      `${subj} kurang sihat sikit tahun ni dan mula jaga makan betul-betul.`);
+    if (g.age>=16 && c.age>=18)
+      pool.push(`${subj} ajak lepak mamak dan borak pasal zaman dulu sampai kedai nak tutup.`);
+  }
+  if (rel==="Adik-beradik" && c.age>=13) pool.push(
+    `${subj} makin dewasa — borak korang sekarang macam kawan rapat, bukan lagi borak budak-budak.`,
+    ...(c.age>=16?[`${subj} telefon tanya khabar ${parentPairLabel(g)} dan cerita hidup dia sekarang.`]:[]));
+  if (rel==="Pasangan") pool.push(
+    `${subj} tertidur awal malam ni, penat sangat. Kau selimutkan dia dan kemas dapur senyap-senyap.`,
+    `${subj} gelak besar pasal benda kecil hari ni — bunyi yang kau harap takkan hilang.`);
+  if (rel==="Anak") pool.push(
+    `${subj} makin tinggi dan makin banyak soalan. Masa memang tak tunggu sesiapa.`,
+    `${subj} peluk kau tiba-tiba tanpa sebab. Benda macam tu yang buat hari berat jadi ringan.`);
+  if (c.age>=60) pool.push(
+    `${subj} makin uzur dan jalan perlahan sekarang. Kau mula singgah lebih kerap.`,
+    `${subj} suka cerita kisah lama tiap kali jumpa — dan kau dengar sampai habis.`);
+  if (c.children>0 && c.age>=20 && g.age>=13)
+    pool.push(`${subj} sibuk dengan anak-anak dia tahun ni, tapi tetap sempat tanya khabar kau.`);
+  return pool;
+}
 /* Kemasukan/keluar semula jadi setahun — log hanya untuk yang penting. */
 function yearlyNpcFlow(g:Game, rng:Rng):string|null {
   let note:string|null=null;
   const added=ensureNpcPopulation(g,rng,3);
-  const important=added.find(n=>n.tier==="A"||n.closeness>=60);
-  if (important) note=`${important.name} (${important.relationToPlayer.toLowerCase()}) mula rapat dengan keluarga kau tahun ni.`;
+  const important=added.find(n=>(n.tier==="A"||n.closeness>=60) && npcNoteRelevant(g,n));
+  if (important && g.age>=7) note=npcEntryStory(g,important);
   if (rng()<0.42){
     const spec=pickEntrySpec(g,rng);
     const bCount=g.npcs.filter(n=>n.tier==="B"&&npcActive(n)).length;
     if (bCount<TIER_B_CAP){
       const npc=makeNpcForRelation(g,spec,rng,"semula jadi");
       g.npcs.push(npc); linkNpcToPeer(g,npc,rng);
-      if (!note&&npc.closeness>=56)
-        note=`Kau berkenalan dengan ${npc.name}, ${spec.relation.toLowerCase()} baharu di ${g.state}.`;
+      if (!note&&g.age>=7&&(npc.closeness>=56||spec.relation.startsWith("Jiran")))
+        note=npcEntryStory(g,npc);
     }
   }
   if (rng()<0.24){
@@ -1621,8 +2391,9 @@ function yearlyNpcFlow(g:Game, rng:Rng):string|null {
       gone.left=true; g.npcCounters.moves++;
       g.tierCCount=Math.min(360,(g.tierCCount||TIER_C_AGGREGATE)+1);
       pushMemory(gone,"Memori","Berpindah / hubungan renggang dengan pemain",1);
-      if (!note&&gone.closeness>=42)
-        note=`${gone.name} berpindah dan hubungan korang perlahan-lahan renggang.`;
+      /* orang pinggiran berpindah keluar: tiada ayat dalam log */
+      if (!note&&isCoreNpc(g,gone)&&g.age>=13)
+        note=`${npcStorySubject(g,gone)} berpindah dan hubungan korang perlahan-lahan renggang.`;
     }
   }
   npcPeerDynamics(g,rng);
@@ -1653,13 +2424,22 @@ function tickWorldNpcs(g:Game):string[] {
     if (c.tier==="C"||c.left) continue; /* Tier C agregat; yang keluar tidak di-tick */
     const note=tickNpc(c,rng,g.npcCounters,c.tier==="A");
     if (!note) continue;
-    /* Draft 2.2: nota NPC bukan hanya kerja/pangkat/kahwin. Peristiwa
-       besar (mati, anak, pindah) kekal; berita kerjaya ditapis kuat. */
+    /* Hanya orang yang berkaitan dengan pemain masuk cerita tahunan.
+       Kematian/berita kenalan jauh tidak diceritakan — dunia mereka
+       tetap bergerak, cuma bukan dalam log hidup kau. */
+    const relevant = npcNoteRelevant(g,c)
+      || (c.relationToPlayer==="Bos" && /berhenti kerja|dibuang kerja/.test(note) && !!g.job)
+      || (c.relationToPlayer==="Cikgu" && /bersara/.test(note) && g.age>=7 && g.age<=17);
+    if (!relevant) continue;
+    /* ayat enjin mentah tidak ditampal: ditulis semula ikut
+       peraturan nama, atau dibuang jika orang pinggiran */
+    const phrased = npcNotableStory(g,c,note);
+    if (!phrased) continue;
     const big = /meninggal dunia|dapat anak|berpindah|bercerai/.test(note);
     const career = /dapat kerja|naik pangkat|berhenti kerja|dibuang kerja|bersara|mulakan perniagaan|beli rumah/.test(note);
-    if (big && (c.tier==="A"||rng()<0.5)) notes.push(note+".");
-    else if (career && c.tier==="A" && rng()<0.18) notes.push(note+".");
-    else if (!career && !big && rng()<0.3) notes.push(note+".");
+    if (big) notes.push(phrased);
+    else if (career && rng()<0.25) notes.push(phrased);
+    else if (!career && !big && g.age>=7 && rng()<0.3) notes.push(phrased);
   }
   /* Proses masuk Islam NPC–NPC yang cukup tempoh: keputusan sendiri,
      kahwin hanya selepas itu; menolak tidak dipaksa. */
@@ -1674,7 +2454,12 @@ function tickWorldNpcs(g:Game):string[] {
       c.marital="Berkahwin"; partner.marital="Berkahwin";
       pushMemory(c,"Percintaan",`Masuk Islam atas keputusan sendiri, berkahwin dengan ${partner.name}`,3);
       pushMemory(partner,"Percintaan",`Berkahwin dengan ${c.name} selepas proses selesai`,3);
-      if (!notes.length) notes.push(`${c.name} dan ${partner.name} berkahwin selepas soal agama selesai dibincang.`);
+      /* perkahwinan dua NPC hanya masuk log jika kedua-duanya rapat */
+      if (!notes.length && isCoreNpc(g,c) && isCoreNpc(g,partner)){
+        const pair=`${lowFirst(npcStorySubject(g,c))} dan ${lowFirst(npcStorySubject(g,partner))} berkahwin selepas soal agama selesai dibincang.`;
+        const parent=g.mother?.alive?"Mak":g.father?.alive?"Ayah":null;
+        notes.push(g.age<13&&parent?`${parent} cerita ${pair}`:capFirst(pair));
+      }
     } else {
       c.marital="Bujang"; partner.marital="Bujang";
       c.spouseId=null; partner.spouseId=null;
@@ -1685,33 +2470,14 @@ function tickWorldNpcs(g:Game):string[] {
   /* Draft 2.3: NPC masuk/keluar semula jadi + dinamik NPC–NPC + Tier C agregat */
   const flowNote=yearlyNpcFlow(g,rng);
   if (flowNote) notes.unshift(flowNote);
-  /* Ayat hidup NPC Tier A/B: kebun, kenduri, penat, sekolah anak, uzur… */
-  const close=(g.npcs||[]).filter(n=>npcActive(n)&&n.tier!=="C");
-  if (close.length && rng()<0.55){
-    const c=rPick(rng,close); const first=c.name.split(" ")[0];
-    const rel=c.relationToPlayer;
-    const pool:string[] = [
-      `${first} mula berkebun di belakang rumah dan asyik hantar gambar pokok dia.`,
-      `${first} nampak penat kebelakangan ni, tapi tetap senyum bila jumpa.`,
-      `Jiran kawasan kau buat kenduri kecil dan ${first} antara yang paling sibuk tolong.`,
-      `${first} cerita pasal ${c.interests[0]||"hobi dia"} dengan mata bersinar — lama tak nampak dia seceria tu.`,
-      `${first} kurang sihat sikit tahun ni dan mula jaga makan betul-betul.`,
-      `${first} ajak lepak mamak dan borak pasal zaman dulu sampai kedai nak tutup.`,
-    ];
-    if (rel==="Adik-beradik") pool.push(
-      `Adik-beradik kau ${first} makin dewasa — borak korang sekarang macam kawan, bukan sekadar adik-beradik.`,
-      `${first} telefon tanya khabar Mak Ayah dan cerita hidup dia sekarang.`);
-    if (rel==="Pasangan") pool.push(
-      `${first} tertidur awal malam ni, penat sangat. Kau selimutkan dia dan kemas dapur senyap-senyap.`,
-      `${first} gelak besar pasal benda kecil hari ni — bunyi yang kau harap takkan hilang.`);
-    if (rel==="Anak") pool.push(
-      `Anak kau ${first} makin tinggi dan makin banyak soalan. Masa memang tak tunggu sesiapa.`,
-      `${first} peluk kau tiba-tiba tanpa sebab. Benda macam tu yang buat hari berat jadi ringan.`);
-    if (c.age>=60) pool.push(
-      `${first} makin uzur dan jalan perlahan sekarang. Kau mula singgah lebih kerap.`,
-      `${first} suka cerita kisah lama tiap kali jumpa — dan kau dengar sampai habis.`);
-    if (c.children>0) pool.push(`${first} sibuk dengan anak-anak dia tahun ni, tapi tetap sempat tanya khabar kau.`);
-    notes.push(rPick(rng,pool));
+  /* Ayat hidup NPC: hanya orang berkaitan, dan pool ikut umur pemain.
+     Bawah 7 tiada nota NPC dewasa langsung; 7–12 hanya ayat keluarga/
+     kawan sebaya yang masuk akal untuk kanak-kanak. */
+  const close=(g.npcs||[]).filter(n=>npcActive(n)&&n.tier!=="C"&&npcNoteRelevant(g,n));
+  if (close.length && g.age>=7 && rng()<0.55){
+    const c=rPick(rng,close);
+    const pool=npcLifePool(g,c);
+    if (pool.length) notes.push(rPick(rng,pool));
   }
   /* paling banyak satu ayat NPC dalam log tahunan */
   return notes.slice(0,1);
@@ -2183,7 +2949,7 @@ function tickWorldSeason(w:WorldState,rng:Rng,ctx:{age:number;state:string}):str
   if (weather==="ribut petir"&&rng()<0.30){
     addActiveWorldEvent(w,"gangguan-elektrik",45,"bekalan elektrik terganggu sekejap");
     for(const e of w.entities) if(e.alive&&e.kind==="autonomous") e.battery=clamp(e.battery-18);
-    note=note||"Ribut petir putuskan elektrik sekejap malam tu.";
+    note=note||"Ribut petir  putuskan elektrik  sekejap malam tu.";
   }
   w.weather=weather;
   w.temperature=Math.round((weather==="gelombang haba"?36+rng()*3:weather.includes("hujan")||weather==="banjir"?27+rng()*3:30+rng()*4)*10)/10;
@@ -2430,7 +3196,7 @@ function tickPoliticsEconomyYear(w:WorldState,rng:Rng,deferElection=false):strin
     else { w.politics.publicSpending=clamp(w.politics.publicSpending+rInt(rng,1,6));
       w.area.cleanliness=clamp(w.area.cleanliness+2); }
     addActiveWorldEvent(w,"perubahan-polisi",45,`fokus ${w.politics.policy}`);
-    note=note||`Fokus kawasan tahun ni: ${w.politics.policy}.`;
+    /* fokus polisi kekal dalam panel Dunia — bukan ayat cerita tahunan */
   }
   /* tindak balas polisi: ekonomi lemah → subsidi/perbelanjaan naik; panas → reda */
   if (w.economy.jobOpportunities<42||w.economy.unemployment>9){
@@ -2517,8 +3283,9 @@ function tickWorldYear(g:Game):string|null {
   g.rngState=((g.rngState||g.seed||1)*1664525+1013904223)>>>0;
   /* bawah 18: tiada popup mengundi, keputusan penduduk terus diumumkan
      dalam satu ayat log. Dewasa: keputusan tunggu undi pemain. */
-  const {note,election}=tickWorldCore(w,rng,{age:g.age,state:g.state},
+  const ticked=tickWorldCore(w,rng,{age:g.age,state:g.state},
     {deferElection:g.age>=18});
+  const note=concreteWorldNoteForPlayer(g,ticked.note); const election=ticked.election;
   w.lastTickAge=g.age;
   /* kesan hidup pemain yang jelas, kecil dan tidak runtuhkan statistik */
   if (w.floodThisYear&&g.age>=7){
@@ -2542,7 +3309,7 @@ function tickWorldSeasonOnly(prev:Game):Game {
   const g=clone(prev); const w=ensureWorldState(g);
   const rng=mulberry32(((g.rngState||g.seed||1)^0x5ea50^(w.year*97+w.seasonIdx*13))>>>0);
   g.rngState=((g.rngState||g.seed||1)*1664525+1013904223)>>>0;
-  const note=tickWorldSeason(w,rng,{age:g.age,state:g.state});
+  const note=concreteWorldNoteForPlayer(g,tickWorldSeason(w,rng,{age:g.age,state:g.state}));
   if (note) addLog(g,`Dunia · ${w.season}`,note,"peristiwa");
   else pushWorldHistory(w,`Musim bertukar: ${w.weather}, ${w.temperature}°C.`);
   return g;
@@ -3161,7 +3928,7 @@ function fill(text:string, g:Game):string {
     .replaceAll("{state}", g.state)
     .replaceAll("{name}", g.nameShort);
 }
-function healthLabel(p:Person):string {
+function healthLabel(p :Person):string {
   if (!p.alive) return `Meninggal dunia pada umur ${p.deathAge}`;
   if (p.age<55) return "Sihat";
   if (p.health>=65) return "Sihat";
@@ -3169,10 +3936,270 @@ function healthLabel(p:Person):string {
   return "Uzur";
 }
 function tinggalMenyewa(g:Game):boolean {
-  return g.age>=23 && !g.studying && (!!g.job || !aliveParent(g));
+  return g.age>=23 && !g.studying && !g.flags.ada_rumah && (!!g.job || !aliveParent(g));
+}
+/* Anak sebenar dalam rekod NPC — bukan sekadar pernah ada anak. */
+function livingChildren(g:Game):Character[] {
+  return (g.npcs||[]).filter(n=>n.relationToPlayer==="Anak" && n.alive && !n.left);
+}
+function dependentChildren(g:Game):Character[] {
+  return livingChildren(g).filter(n=>n.age<18);
+}
+function adultLivingChildren(g:Game):Character[] {
+  return livingChildren(g).filter(n=>n.age>=18);
+}
+function partnerOf(g:Game):Character|null {
+  const id = g.spouseId || (typeof g.flags.calon_pasangan_id==="string" ? g.flags.calon_pasangan_id : null);
+  return (g.npcs||[]).find(n=>n.id===id && n.alive && !n.left) || null;
+}
+function hasPartner(g:Game):boolean { return !!partnerOf(g); }
+/* Pendapatan pasangan hanya bila sudah berkahwin — bukan tunang/serius. */
+function spouseContribution(sp:Character|null|undefined):number {
+  return sp?.alive && sp.marital==="Berkahwin" && sp.salary
+    ? Math.round(sp.salary*12*0.45) : 0;
+}
+/* Kerugian pelaburan makan pokok, bukan jadi hutang keluarga.
+   Pulangkan pendapatan tunai (dividen) jika untung, 0 jika rugi. */
+function applyInvestmentResult(g:Game, gain:number):number {
+  const principal = Math.max(0, Number(g.flags.pelaburan||0));
+  if (gain>=0) return Math.round(gain);
+  g.flags.pelaburan = Math.max(0, principal + Math.round(gain));
+  return 0;
+}
+/* Nota NPC hanya masuk log tahunan bila orang tu memang berkaitan
+   dengan hidup pemain: keluarga rapat, pasangan, anak, atau sangat
+   rapat. Kematian/berita kenalan jauh kekal dalam dunia, bukan cerita. */
+function reservedPersonNames(g:Game):Set<string> {
+  /* Nama penuh pemain, ibu bapa dan kawan rapat terlarang untuk NPC —
+     termasuk kawan yang belum diperkenalkan (nama dah ditetapkan). */
+  return new Set([g.name,g.mother?.name,g.father?.name,g.friend?.name]
+    .filter(Boolean) as string[]);
+}
+/* Kematian hanya diceritakan bila orang tu memang rapat/dikenali:
+   pasangan, adik-beradik, anak, cucu, datuk/nenek, atau kawan rapat
+   yang sudah diperkenalkan. NPC komuniti/Tier B/C asing tidak masuk log. */
+function npcDeathNoteRelevant(g:Game, c:Character):boolean {
+  if (reservedPersonNames(g).has(c.name)) return false;
+  if (g.spouseId===c.id) return true;
+  const rel = c.relationToPlayer;
+  if (["Pasangan","Adik-beradik","Anak","Cucu","Datuk/Nenek"].includes(rel))
+    return c.closeness>=35;
+  if (rel.startsWith("Kawan") && c.metAge!==undefined && c.closeness>=78) return true;
+  return false;
+}
+function npcNoteRelevant(g:Game, c:Character):boolean {
+  if (reservedPersonNames(g).has(c.name)) return false;
+  if (!c.alive) return npcDeathNoteRelevant(g,c);
+  if (g.spouseId===c.id) return true;
+  const family = ["Adik-beradik","Anak","Cucu","Datuk/Nenek","Pasangan"].includes(c.relationToPlayer);
+  if (g.age<7) return family && c.closeness>=50;
+  if (g.age<13) return (family && c.closeness>=45)
+    || (["Sepupu","Jiran sebaya","Kawan sekolah"].includes(c.relationToPlayer) && c.closeness>=60);
+  if (family) return c.closeness>=40;
+  if (["Sepupu","Saudara rapat"].includes(c.relationToPlayer)) return c.closeness>=65;
+  return c.closeness>=75;
+}
+/* Ayat dunia yang tak berkaitan dengan cerita pemain dibuang dari log
+   tahunan (kekal dalam panel Dunia): fokus polisi/subsidi, pilihan raya
+   untuk bawah umur, kedai tutup untuk kanak-kanak. Banjir/jerebu yang
+   dialami keluarga sendiri kekal. */
+const ABSTRACT_WORLD_RE = /fokus kawasan|subsidi|harga barang|polisi|ekonomi|politik|pilihan raya|menang pilihan|kerajaan|inflasi|pengangguran|kos sara hidup/i;
+const CONCRETE_WORLD_RE = /barang dapur|belanja rumah|sewa rumah kau|kedai kau|gaji kau|keperluan rumah/i;
+/* Nota komuniti generik kawasan bukan cerita bayi/kanak-kanak kecil:
+   bawah 7 tahun langsung dibuang; 7–12 hanya bila pemain sendiri
+   terlibat secara konkrit (cth tolong kutip sampah dengan Mak Ayah),
+   bukan laporan gotong-royong/longkang/jiran makan semeja. */
+const COMMUNITY_GENERIC_RE = /gotong-royong|kenduri komuniti|longkang|jiran[^.]*bertegur|makan semeja|program komuniti|aktiviti komuniti|projek (pembangunan|kawasan)|pemulihan habitat/i;
+function communityNoteBlocked(age:number, note:string):boolean {
+  if (!COMMUNITY_GENERIC_RE.test(note)) return false;
+  if (age<7) return true;
+  if (age<=12) return !/(kau|korang)[^.]*\b(tolong|kutip|sertai|ikut|bantu)\b|(tolong|kutip sampah)[^.]*dengan (Mak|Ayah)/i.test(note);
+  return false;
+}
+function worldNoteForPlayer (age:number, note:string|null,
+  ctx?:{state?:string;job?:boolean;renting?:boolean;business?:boolean}):string|null {
+  if (!note) return null;
+  /* Label sistem dunia bukan cerita hidup: bawah 18 langsung tidak
+     masuk log; dewasa pun hanya bila jadi kesan konkrit pada hidup
+     pemain yang memang menyewa/bekerja/ada bisnes/bayar belanja rumah. */
+  if (ABSTRACT_WORLD_RE.test(note)){
+    const concrete = age>=18 && CONCRETE_WORLD_RE.test(note)
+      && !!(ctx?.job||ctx?.renting||ctx?.business);
+    if (!concrete) return null;
+  }
+  if (age<18 && /terpaksa tutup/i.test(note)
+      && !/dekat rumah|dekat sekolah|kedai kegemaran/i.test(note)) return null;
+  /* Banjir/cuaca generik negeri tidak ditampal pada kanak-kanak;
+     versi konkrit ikut rutin tadika/sekolah dibuat di bawah. */
+  if (age<18 && /banjir kilat di|jalan bertakung dan kedai/i.test(note)
+      && !/tadika|sekolah|rumah kau|Mak|Ayah|penjaga/i.test(note)) return null;
+  /* nota cuaca gaya laporan tanpa kesan/reaksi keluarga tidak masuk
+     log bawah 7 — versi konkrit dibuat dalam concreteWorldNoteForPlayer */
+  if (age<7 && /ribut petir|elektrik|jerebu|cuaca sangat panas|gelombang haba|banjir/i.test(note)
+      && !/Mak|Ayah|orang rumah|keluarga|lampu suluh|tadika|rumah kau|duduk rapat/i.test(note)) return null;
+  if (communityNoteBlocked(age, note)) return null;
+  return note;
+}
+/* Tukar nota cuaca dunia jadi kesan konkrit ikut umur/rutin pemain,
+   atau buang terus. Simulasi dunia tetap berjalan dalam panel Dunia. */
+function concreteWorldNoteForPlayer (g:Game, note:string|null):string|null {
+  if (!note) return null;
+  const parent = g.mother?.alive ? "Mak" : g.father?.alive ? "Ayah" : "keluarga";
+  if (g.age<18 && /banjir/i.test(note)){
+    if (g.age<3) return `Hujan lebat dan air bertakung dekat rumah tahun ni — ${parent} dukung kau dan alih barang ke tempat tinggi.`;
+    if (g.age<7) return `Jalan ke tadika bertakung lepas hujan lebat — ${parent} hantar kau lambat sikit, kasut basah sampai ke stokin.`;
+    if (g.age<=12) return `Jalan ke sekolah bertakung lepas hujan lebat — ${parent} hantar kau ikut jalan jauh sikit dan kasut kau basah.`;
+    return "Jalan ke sekolah bertakung lepas hujan lebat — kau sampai lambat dan seluar basah sampai buku lali.";
+  }
+  if (g.age<18 && /jerebu/i.test(note))
+    return g.age<7
+      ? `Udara berjerebu beberapa hari — ${parent} kurangkan main di luar dan tutup tingkap rumah.`
+      : "Jerebu beberapa hari — cikgu kurangkan aktiviti luar di sekolah dan tekak kau rasa kering.";
+  if (g.age<18 && /sangat panas|gelombang haba/i.test(note))
+    return g.age<7
+      ? `Cuaca panas luar biasa — ${parent} asyik bagi kau minum air dan cari tempat teduh.`
+      : "Cuaca panas luar biasa — di sekolah semua orang cari teduh dan air sejuk.";
+  if (/ribut petir|elektrik terputus|putuskan elektrik|gangguan elektrik/i.test(note)){
+    const who = parent==="keluarga" ? "Orang rumah" : parent;
+    if (g.age<3) return `Malam tu ribut petir buat elektrik terputus sekejap. ${who} pasang lampu suluh dan dukung kau sampai lampu menyala semula.`;
+    if (g.age<7) return `Malam tu ribut petir buat elektrik terputus sekejap. ${who} pasang lampu suluh dan kau duduk rapat-rapat sampai lampu menyala semula.`;
+    if (g.age<=12) return `Malam tu ribut petir buat elektrik terputus sekejap. Kau tolong ${parent} cari lampu suluh dan duduk sama-sama sampai lampu menyala semula.`;
+    if (g.age<18) return "Malam tu ribut petir buat elektrik terputus sekejap. Kau tolong orang rumah cari lampu suluh dan lepak di ruang tamu sampai lampu menyala semula.";
+  }
+  return worldNoteForPlayer(g.age, note, {state:g.state, job:!!g.job,
+    renting:tinggalMenyewa(g), business:!!g.flags?.ada_bisnes});
+}
+function annualNoteForAge(age:number, note:string):string {
+  if (!note) return "";
+  if (/Fokus kawasan/i.test(note)) return "";
+  if (age<18 && ABSTRACT_WORLD_RE.test(note)) return "";
+  if (age>=18 && ABSTRACT_WORLD_RE.test(note) && !CONCRETE_WORLD_RE.test(note)) return "";
+  /* Kematian tanpa hubungan yang disebut = orang asing; jangan tampal
+     nama penuh kosong dalam cerita pemain, walau apa pun umurnya. */
+  if (/meninggal dunia/i.test(note)
+      && !/\bkau\b|^(Mak|Ayah|Datuk|Nenek|Kawan rapat|Pasangan|Anak|Adik-beradik|Cucu)/i.test(note))
+    return "";
+  /* Laporan nama penuh bin/binti tanpa hubungan dengan pemain
+     (cth "Adam Syahmi bin Zakaria berpindah dari Perak ke Pahang")
+     bukan cerita hidup pemain — buang pada semua umur. */
+  if (!/nama aku/i.test(note)
+      && /\b(bin|binti|a\/l|a\/p)\b/i.test(note)
+      && /berpindah|berkahwin|bercerai|dapat anak|naik pangkat|beli rumah|dapat kerja|berhenti kerja|dibuang kerja|bersara|mulakan perniagaan|tamat SPM/i.test(note)
+      && !/\bkau\b|^(Mak|Ayah|Datuk|Nenek|Kawan rapat|Pasangan|Anak|Adik-beradik|Cucu|Sepupu|Jiran|Cikgu)/i.test(note))
+    return "";
+  if (age<18 && /banjir kilat di|jalan bertakung dan kedai/i.test(note)
+      && !/tadika|sekolah|rumah kau|Mak|Ayah|penjaga/i.test(note)) return "";
+  if (age<13 && /hantar gambar|lepak mamak|borak pasal zaman dulu|kenduri kecil dan .* paling sibuk tolong/i.test(note)) return "";
+  if (age<7 && /ribut petir|elektrik|jerebu|cuaca sangat panas|gelombang haba|banjir/i.test(note)
+      && !/Mak|Ayah|orang rumah|keluarga|lampu suluh|tadika|rumah kau|duduk rapat/i.test(note)) return "";
+  if (communityNoteBlocked(age, note)) return "";
+  return note;
+}
+/* Ringkasan lama kanak-kanak: kategori dewasa (Makan/Pendidikan/
+   Transport/Gaya hidup) dipetakan semula kepada belanja peribadi
+   kecil tanpa ubah jumlah — reconciliation kekal seimbang. */
+function sanitizeChildFinanceSummary(f:FinanceSummary, parentAlive:boolean):FinanceSummary {
+  if (!f || typeof f!=="object" || !(f.age>=7 && f.age<=17)) return f;
+  const teen = f.age>=13;
+  const map:Record<string,string> = teen ? {
+    "Makan":"Jajan kantin", "Kantin / jajan":"Jajan kantin",
+    "Pendidikan":"Pakaian kecil / barang sendiri",
+    "Alat tulis / barang sendiri":"Pakaian kecil / barang sendiri",
+    "Transport":"Keluar dengan kawan / hiburan",
+    "Keluar dengan kawan":"Keluar dengan kawan / hiburan",
+    "Gaya hidup":"Keluar dengan kawan / hiburan",
+    "Rumah / sewa":"Keluar dengan kawan / hiburan",
+    "Bil dan telefon":"Topup / telefon",
+  } : {
+    "Makan":"Jajan kantin", "Kantin / jajan":"Jajan kantin",
+    "Transport":"Jajan kantin",
+    "Pendidikan":"Mainan / alat tulis",
+    "Alat tulis / mainan":"Mainan / alat tulis",
+    "Gaya hidup":"Lain-lain kecil", "Lain-lain":"Lain-lain kecil",
+    "Rumah / sewa":"Lain-lain kecil", "Bil dan telefon":"Lain-lain kecil",
+    "Kesihatan":"Lain-lain kecil",
+  };
+  const expenses:Record<string,number> = {};
+  for (const [k,v] of Object.entries(f.expenses||{})){
+    const amt = Math.max(0, Math.round(Number(v)||0));
+    if (!amt) continue;
+    const key = map[k]||k;
+    expenses[key] = (expenses[key]||0)+amt;
+  }
+  const totalExpenses = Object.values(expenses).reduce((a,b)=>a+b,0);
+  const who = parentAlive ? "Mak/Ayah" : "Penjaga/keluarga";
+  return {...f, expenses, totalExpenses,
+    incomeLabel: parentAlive ? f.incomeLabel
+      : String(f.incomeLabel||"").replace(/ibu bapa/gi,"penjaga / keluarga"),
+    note: teen
+      ? `${who} tanggung makan dan tempat tinggal. Duit poket untuk jajan, topup, pakaian kecil dan keluar dengan kawan — sebahagian lagi kau simpan.`
+      : `${who} tanggung makan, sekolah dan transport. Duit poket untuk jajan kantin dan mainan/alat tulis kecil — selebihnya masuk tabung.`};
 }
 /* Draft 1.5: tunai tidak pernah negatif; hutang angka positif berasingan. */
-function totalDebt(g:Game):number { return g.ptptn + (g.debtFamily||0) + (g.debtCard||0); }
+function totalDebt(g :Game):number { return g.ptptn + (g.debtFamily||0) + (g.debtCard||0); }
+/* Nilai bersih = tunai + KWSP − semua hutang. Nilai Bersih Tertinggi
+   direkod sepanjang hayat dan tidak sesekali kurang daripada nilai
+   bersih semasa/akhir (simpanan lama tiada rekod guna nilai akhir). */
+function netWorthOf(g:Game):number {
+  return Math.round((g.cash||0)+(g.kwsp||0)-totalDebt(g));
+}
+function peakNetWorthOf(g :Game):number {
+  const stored = Number.isFinite(Number(g.peakNetWorth)) ? Number(g.peakNetWorth) : -Infinity;
+  return Math.max(stored, netWorthOf(g));
+}
+function updatePeakNetWorth(g :Game):number {
+  const peak = peakNetWorthOf(g);
+  g.peakNetWorth = peak;
+  return peak;
+}
+/* Log lama dalam simpanan dibersihkan ayat tampalan yang sama:
+   label fokus/subsidi untuk bawah 18, kematian nama kosong, dan
+   banjir generik tanpa kaitan rutin kanak-kanak. */
+function cleanSavedTimelineText (age:number, text:string):string {
+  /* ayat sistem lama pasal kematian ditulis semula jadi ayat manusia */
+  text = text.replace(/Kesihatan jatuh ke sifar\.?/gi, age>=60
+    ? "Kesihatannya makin merosot pada usia tua dan akhirnya dia meninggal dunia."
+    : "Kesihatannya merosot teruk dan akhirnya dia meninggal dunia.");
+  /* Ayat lama umur 1 yang melompat peringkat dibetulkan, bukan
+     ditunjuk semula: satu perkataan, tiada ayat/tanya. */
+  if (age===1) text = text.replace(
+    /Perkataan pertama kau keluar tahun ni, dan orang rumah ulang ayat tu berkali-kali macam lagu\.\s*Lepas tu kau mula tunjuk semua benda dan tanya dengan bunyi sendiri\./i,
+    "Perkataan pertama kau keluar tahun ni — satu perkataan je, tapi orang rumah ulang berkali-kali macam lagu. Kau mula tunjuk benda yang kau nak dan faham bila orang rumah kata 'mari sini'.");
+  const parts = text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [text];
+  return parts.map(s=>s.trim()).map(s=>{
+    /* ayat lama nama penuh jiran/kenalan ditukar peranan sahaja */
+    if (/berkenalan dengan .+,\s*jiran( keluarga| sebaya)? baharu/i.test(s)
+        || /\(jiran( keluarga| sebaya)?\) mula rapat/i.test(s))
+      return "Ada jiran baharu berpindah masuk dekat rumah kau tahun ni.";
+    if (/berkenalan dengan .+\b(bin|binti|a\/l|a\/p)\b/i.test(s)) return "";
+    if (/\([^)]+\) mula rapat dengan keluarga kau/i.test(s)) return "";
+    /* outcome kenduri lama yang tergantung tanpa konteks */
+    if (/^Kau singgah, ucap tahniah dan borak sikit\.?$/i.test(s))
+      return age<=12
+        ? "Kau ikut Mak pergi kenduri jiran satu lorong dan main dengan budak-budak lorong lepas makan."
+        : "Kau singgah kenduri jiran satu lorong, ucap tahniah pada tuan rumah dan borak sikit.";
+    return s;
+  }).filter(s=>{
+    if (!s) return false;
+    if (/fokus kawasan/i.test(s)) return false;
+    if (age<18 && ABSTRACT_WORLD_RE.test(s)) return false;
+    if (communityNoteBlocked(age, s)) return false;
+    if (age===1 && /ulang ayat tu|tanya dengan bunyi sendiri/i.test(s)) return false;
+    if (/meninggal dunia/i.test(s)
+        && !/\bkau\b|^(Mak|Ayah|Datuk|Nenek|Abang|Kakak|Adik|Kawan rapat|Pasangan|Anak|Cucu)/i.test(s))
+      return false;
+    /* laporan nama penuh bin/binti + berita hidup orang lain tanpa
+       sebutan hubungan dengan pemain dibuang; log kelahiran kekal */
+    if (!/nama aku/i.test(s)
+        && /\b(bin|binti|a\/l|a\/p)\b/i.test(s)
+        && /berpindah|berkahwin|bercerai|dapat anak|naik pangkat|beli rumah|dapat kerja|berhenti kerja|dibuang kerja|bersara|mulakan perniagaan|tamat SPM/i.test(s)
+        && !/\bkau\b|^(Mak|Ayah|Datuk|Nenek|Kawan rapat|Pasangan|Anak|Adik-beradik|Cucu|Sepupu|Jiran|Cikgu)/i.test(s))
+      return false;
+    if (age<18 && /banjir kilat di/i.test(s)
+        && !/tadika|sekolah|rumah kau|Mak|Ayah|penjaga/i.test(s)) return false;
+    return true;
+  }).join(" ");
+}
 function assetRows(g:Game):[string,string][] {
   if (g.age<7) return [["Baki (dijaga Mak dan Ayah)", rm(Math.max(0,g.cash))]];
   if (g.age<=17) return [["Duit Poket", rm(Math.max(0,g.cash))]];
@@ -3185,8 +4212,9 @@ function assetRows(g:Game):[string,string][] {
   if (g.flags.ada_rumah) rows.push(["Aset","Rumah sendiri 🏠"]);
   if (g.flags.ada_motor) rows.push(["Aset","Motor sendiri 🏍️"]);
   if (g.flags.ada_kereta) rows.push(["Aset","Kereta sendiri 🚗"]);
-  if (g.flags.lesen_kereta) rows.push(["Lesen","Kereta (D)"]);
-  else if (g.flags.lesen_motor) rows.push(["Lesen","Motor (B2)"]);
+  if (g.flags.lesen_kereta||g.flags.lesen_d) rows.push(["Lesen","Kereta (D)"]);
+  if (g.flags.lesen_motor||g.flags.lesen_b||g.flags.lesen_b_penuh)
+    rows.push(["Lesen","Motor (B2)"]);
   return rows;
 }
 
@@ -3324,6 +4352,7 @@ function doActivityCore(prev:Game, act:Activity):Game {
   }
   /* aktiviti ialah fokus tahunan — kesan ringkas pada kad, bukan entri timeline berasingan */
   g.activityNotes.push(`${act.label}: ${log}`);
+  updatePeakNetWorth(g);
   return g;
 }
 
@@ -3431,7 +4460,7 @@ function schoolStatus(age:number):string {
 /* ============================== RANDOM EVENTS (audited) ============================== */
 
 type EventDef = { id:string; min:number; max:number; cat:string; title:string; text:string;
-  repeatable?:boolean; needFriend?:boolean; needWorking?:boolean; needParent?:boolean;
+  repeatable?:boolean; repeatCooldown?:number; needFriend?:boolean; needWorking?:boolean; needParent?:boolean;
   needSchool?:boolean; minCash?:number; needExp?:number; needRenting?:boolean; needSeek?:boolean;
   needChild?:boolean; needSpouse?:boolean;
   choices:{label:string; sub?:string; outcome:string; eff:Effects}[] };
@@ -3510,25 +4539,27 @@ const EVENTS: EventDef[] = [
   choices:[
    {label:"Ambil kerja cuti tu",outcome:"Sebulan berdiri di kaunter. Bila dapat gaji pertama, kau belanja {parent} makan. Muka dia… berbaloi.",eff:{cash:900,parent:5,stats:{disiplin:3,kebahagiaan:3,kesihatan:-1}}},
    {label:"Rehat je cuti ni",outcome:"Cuti ni kau rehat betul-betul. Badan segar, tapi poket kosong bila kawan ajak keluar.",eff:{stats:{kesihatan:3,kebahagiaan:2}}}]},
- {id:"lesen-motor",min:16,max:25,cat:"Kejadian",title:"Lesen Motor (B2)",
-  text:"Umur dah cukup 16 untuk lesen motor B2. Yuran sekolah memandu kena bayar, dan kalau bawah 18, izin ibu bapa memang wajib.",
+ /* Teks statik ini hanya sandaran neutral — popup sebenar dijana
+    oleh licenseEvent() ikut umur dan keadaan semasa pemain. */
+ {id:"lesen-motor",min:16,max:45,cat:"Kejadian",title:"Lesen Motor (B2)",repeatable:true,repeatCooldown:2,
+  text:"Kau masih belum ada lesen motor B2. Kalau nak senang bergerak sendiri, lesen tu masih boleh diambil sekarang.",
   choices:[
-   {label:"Daftar lesen motor",sub:"Kos ±RM650 · ujian JPJ",
+   {label:"Daftar lesen motor",sub:"Kos lebih kurang RM650 · ujian JPJ",
     outcome:"Lulus ujian motor! Rasa bebas lain macam bila pegang lesen sendiri.",eff:{cash:-650,stats:{disiplin:3,kebahagiaan:4,reputasi:1},flags:{lesen_motor:true}}},
-   {label:"Tangguh dulu, kumpul duit",outcome:"Kau tangguh. Naik bas dan tumpang kawan dulu — jimat, cuma leceh sikit.",eff:{stats:{disiplin:1,kebahagiaan:-1}}}]},
- {id:"lesen-kereta",min:17,max:35,cat:"Kejadian",title:"Lesen Kereta (D)",
-  text:"Lesen kereta kelas D perlukan umur 17 ke atas. Yuran lebih mahal dari motor, ujian pun lebih mendebarkan.",
+   {label:"Belum nak ambil lagi",outcome:"Kau tangguh. Naik bas dan tumpang orang dulu — jimat, cuma leceh sikit.",eff:{stats:{disiplin:1,kebahagiaan:-1}}}]},
+ {id:"lesen-kereta",min:17,max:55,cat:"Kejadian",title:"Lesen Kereta (D)",repeatable:true,repeatCooldown:2,
+  text:"Kau masih belum ada lesen kereta kelas D. Yuran dia lebih mahal dari motor, ujian pun lebih mendebarkan.",
   choices:[
-   {label:"Daftar lesen kereta",sub:"Kos ±RM1,300 · ujian JPJ",
+   {label:"Daftar lesen kereta",sub:"Kos lebih kurang RM1,300 · ujian JPJ",
     outcome:"Lulus sekali ambil! Sekarang kau boleh pandu kereta secara sah.",eff:{cash:-1300,stats:{disiplin:3,kebahagiaan:4,reputasi:1},flags:{lesen_kereta:true}}},
-   {label:"Tangguh dulu",outcome:"Kau tangguh. Pengangkutan awam dan e-hailing dulu buat masa ni.",eff:{stats:{disiplin:1,kebahagiaan:-1}}}]},
+   {label:"Belum nak ambil lagi",outcome:"Kau tangguh. Pengangkutan awam dan e-hailing dulu buat masa ni.",eff:{stats:{disiplin:1,kebahagiaan:-1}}}]},
  {id:"kawan-pindah",min:13,max:22,cat:"Kawan",title:"{friend} Nak Berpindah?",needFriend:true,
   text:"{friend} beritahu keluarga dia mungkin berpindah negeri sebab kerja ayahnya. Belum pasti, tapi nada dia serius. Korang diam lama lepas tu.",
   choices:[
    {label:"Janji kekal berhubung",outcome:"Korang janji akan selalu mesej. Janji budak-budak, tapi korang cuba betul-betul.",eff:{friend:6,stats:{kebahagiaan:-2}}},
    {label:"Buat kenangan besar-besaran",outcome:"Hujung minggu tu korang buat semua benda kegemaran. Penat, seronok, sedih sikit.",eff:{friend:7,stats:{kebahagiaan:3},cash:-80}},
    {label:"Buat tak kisah",outcome:"Kau buat selamba. {friend} nampak kecewa — dia ingat kau tak peduli.",eff:{friend:-6,stats:{kebahagiaan:-3}}}]},
- {id:"interview",min:18,max:59,cat:"Kerja",title:"Interview Kerja",repeatable:true,needSeek:true,
+ {id:"interview",min:18,max:59,cat:"Kerja",title:"Interview Kerja",repeatable:true,repeatCooldown:2,needSeek:true,
   text:"Kau dipanggil interview untuk jawatan yang sesuai dengan kelayakan kau di {state}. Malam sebelum tu, kau ulang kaji soalan lazim sampai hafal.",
   choices:[
    {label:"Pergi dengan yakin",outcome:"Interview berjalan lancar. Kau jawab dengan tenang dan jujur pasal pengalaman kau.",eff:{stats:{reputasi:3,kepintaran:1,kebahagiaan:2}}},
@@ -3559,7 +4590,7 @@ const EVENTS: EventDef[] = [
    {label:"Masuk RM2,000, cuba nasib",outcome:"Bulan pertama dapat 'pulangan'. Bulan ketiga, nombor tu dah tak aktif. Duit lebur.",eff:{cash:-2000,stats:{kebahagiaan:-5,disiplin:-1},flags:{pernah_kena_skim:true}}},
    {label:"Ajak {friend} masuk sama",outcome:"Korang berdua masuk. Bila skim tu runtuh, korang saling menyalahkan berminggu-minggu.",eff:{cash:-2000,friend:-8,stats:{kebahagiaan:-5}}}]},
  {id:"pengangkutan",min:18,max:59,cat:"Kejadian",title:"Pengangkutan Tergendala",needWorking:true,repeatable:true,
-  text:"Pagi ni pengangkutan ke tempat kerja tergendala teruk — bas rosak / LRT sesak / motor tak hidup. Bos dah mesej tanya kau di mana.",
+  text:"Pagi ni bas yang kau naik ke tempat kerja rosak di tengah jalan. Bos dah mesej tanya kau di mana.",
   choices:[
    {label:"Ambil e-hailing, sampai tepat masa",outcome:"Mahal sikit pagi ni, tapi kau sampai dan bos nampak usaha kau.",eff:{cash:-60,stats:{reputasi:2,disiplin:1}}},
    {label:"Tunggu, sampai lewat",outcome:"Kau sampai lewat sejam. Bos tegur, tapi faham bila tengok berita trafik.",eff:{stats:{reputasi:-2,kebahagiaan:-1}}},
@@ -3578,35 +4609,35 @@ const EVENTS: EventDef[] = [
    {label:"Runding dengan tuan rumah",outcome:"Kau runding elok-elok, janji bayar tepat masa. Tuan rumah setuju naik separuh je.",eff:{cash:-1200,stats:{reputasi:2,kepintaran:1}}},
    {label:"Minta tangguh, bayar ansuran",outcome:"Kau minta tangguh dan bayar ansuran sikit-sikit. Tuan rumah tak berapa puas hati, tapi kau tak terus tersepit.",eff:{stats:{reputasi:-2,kebahagiaan:-2,disiplin:1}}}]},
  {id:"tolong-ibu-bapa-duit",min:21,max:65,cat:"Keluarga",title:"Ibu Bapa Perlukan Bantuan",needParent:true,repeatable:true,minCash:1500,
-  text:"{parent} telefon, suara perlahan: bumbung rumah bocor, atau bil perubatan naik. Dia kata 'kalau susah, tak payah' — tapi kau tahu dia perlukan, dan kau memang ada simpanan sikit.",
+  text:"{parent} telefon, suara perlahan: bumbung rumah bocor dan air menitis masuk bilik. Dia kata 'kalau susah, tak payah' — tapi kau tahu dia perlukan, dan kau memang ada simpanan sikit.",
   choices:[
    {label:"Hantar RM2,500, jangan banyak soal",outcome:"Kau hantar duit hari tu juga. {parent} senyap lama di telefon. 'Terima kasih, nak.'",eff:{cash:-2500,parent:7,stats:{reputasi:3,kebahagiaan:3},flags:{anak_berbakti:true}}},
    {label:"Hantar RM1,200, janji tambah nanti",outcome:"Kau hantar mana mampu. {parent} faham keadaan kau.",eff:{cash:-1200,parent:4,stats:{kebahagiaan:1}}},
    {label:"Kata tengah sempit bulan ni",outcome:"Kau kata tengah sempit. Lepas letak telefon, rasa bersalah tu tak hilang-hilang.",eff:{parent:-3,stats:{kebahagiaan:-4}}}]},
- {id:"kursus-naik",min:21,max:59,cat:"Kerja",title:"Kursus Kemahiran Berbayar",needWorking:true,minCash:1000,
+ {id:"kursus-naik",min:21,max:59,cat:"Kerja",title:"Kursus Kemahiran Berbayar",needWorking:true,minCash:1000,repeatable:true,repeatCooldown:4,
   text:"Ada kursus sijil profesional yang sesuai dengan kerja kau sekarang. Yuran agak keras, kelas hujung minggu pula tu.",
   choices:[
    {label:"Daftar, labur untuk diri",sub:"Yuran RM3,500",
     outcome:"Tiga bulan hujung minggu terbakar, tapi sijil tu buka pintu baharu di tempat kerja.",eff:{cash:-3500,stats:{kepintaran:4,reputasi:3,disiplin:2},salaryMult:1.06}},
    {label:"Belajar sendiri online percuma",outcome:"Kau belajar sendiri perlahan-lahan. Lambat sikit, tapi ilmu tu masuk juga.",eff:{stats:{kepintaran:2,disiplin:2}}},
    {label:"Skip dulu",outcome:"Kau skip. Hujung minggu kau memang tenang tahun ni.",eff:{stats:{kebahagiaan:2,kesihatan:1}}}]},
- {id:"dating",min:18,max:42,cat:"Sosial",title:"Dikenalkan Seseorang",
+ {id:"dating",min:18,max:42,cat:"Sosial",title:"Dikenalkan Seseorang",repeatable:true,repeatCooldown:3,
   text:"Keluarga kenalkan kau dengan seseorang yang 'baik budaknya, kerja tetap'. Kopi pertama dijadualkan Sabtu ni. Ini perkenalan je — bukan terus jadi pasangan tetap.",
   choices:[
    {label:"Pergi, jadi diri sendiri",outcome:"Borak santai, gelak pun ada. Tak tahu ke mana arahnya, tapi petang tu menyenangkan.",eff:{stats:{kebahagiaan:5,penampilan:1},cash:-80}},
    {label:"Pergi, tapi terlalu cuba impress",outcome:"Kau bercakap pasal kerja tanpa henti. Dia senyum sopan. Kau tahu sendiri silapnya di mana.",eff:{stats:{kebahagiaan:-2,reputasi:-1},cash:-120}},
    {label:"Tolak baik-baik",outcome:"Kau tolak dengan sopan. Keluarga mengeluh sikit, tapi hormat keputusan kau.",eff:{parent:-1,stats:{disiplin:1,kebahagiaan:1}}}]},
- {id:"naik-pangkat",min:24,max:59,cat:"Kerja",title:"Peluang Naik Pangkat",needWorking:true,needExp:3,
+ {id:"naik-pangkat",min:24,max:59,cat:"Kerja",title:"Peluang Naik Pangkat",needWorking:true,needExp:3,repeatable:true,repeatCooldown:6,
   text:"Jawatan penyelia kosong. Bos kata nama kau dalam senarai pendek — pengalaman kau dah cukup bertahun-tahun. Tapi tanggungjawab dan tekanan memang naik sekali.",
   choices:[
    {label:"Sambar peluang",outcome:"Kau dapat jawatan tu. Gaji naik, mesyuarat pun naik. Rasa berbaloi juga.",eff:{salaryMult:1.18,stats:{reputasi:5,disiplin:2,kebahagiaan:2,kesihatan:-1},flags:{pernah_naik_pangkat:true}}},
    {label:"Kekal jawatan sekarang",outcome:"Kau pilih ketenangan. Rakan sekerja yang naik tu nampak penat betul.",eff:{stats:{kebahagiaan:3,kesihatan:2}}}]},
- {id:"deposit-rumah",min:25,max:55,cat:"Kewangan",title:"Tekanan Deposit Rumah",needWorking:true,minCash:8000,
+ {id:"deposit-rumah",min:25,max:55,cat:"Kewangan",title:"Tekanan Deposit Rumah",needWorking:true,minCash:8000,repeatable:true,repeatCooldown:2,
   text:"Rumah yang kau idamkan di {state} perlukan deposit sekitar RM15,000. Simpanan kau dah menghampiri jumlah tu — sebab tu peristiwa ni muncul.",
   choices:[
    {label:"Kumpul lagi setahun dua",outcome:"Kau tangguh dan simpan agresif. Disiplin kewangan kau memang naik level.",eff:{stats:{disiplin:4,kebahagiaan:-1},flags:{simpan_deposit:true}}},
    {label:"Keluarkan RM15,000 deposit, beli juga",outcome:"Kunci rumah pertama di tangan. Akaun nipis, tapi tidur dalam rumah sendiri lain rasanya.",eff:{cash:-15000,stats:{kebahagiaan:6,reputasi:3},flags:{ada_rumah:true}}},
-   {label:"Sewa dulu, simpan bezanya",outcome:"Kau sewa dan simpan bezanya. Keputusan tak glamor, tapi nombornya masuk akal.",eff:{cash:2000,stats:{kepintaran:2,disiplin:2}}}]},
+   {label:"Sewa dulu, simpan bezanya",outcome:"Kau sewa dan simpan bezanya sikit demi sikit dari gaji. Keputusan tak glamor, tapi nombornya masuk akal.",eff:{stats:{kepintaran:2,disiplin:2}}}]},
  {id:"sakit",min:18,max:85,cat:"Kesihatan",title:"Badan Bagi Amaran",repeatable:true,
   text:"Doktor tengok keputusan pemeriksaan dan kata: 'Kena jaga sikit ni. Tidur, makan, bergerak.' Nada dia santai, tapi maksudnya jelas.",
   choices:[
@@ -3624,12 +4655,18 @@ const EVENTS: EventDef[] = [
   choices:[
    {label:"Terima pampasan, cari kerja baharu",outcome:"Kau terima pampasan dan mula cari kerja ikut kelayakan kau. Aktiviti Cari Kerja bantu peluang tawaran.",eff:{job:null,status:"Mencari kerja",cash:3000,stats:{kebahagiaan:-5,disiplin:2},financeMode:"cari"}},
    {label:"Buat gig dahulu sambil fikir",outcome:"Kau buat kerja sambilan dahulu. Pendapatan gig ada, cuma tak tetap.",eff:{job:null,status:"Kerja sambilan / gig",cash:2000,stats:{kebahagiaan:-3},financeMode:"gig"}}]},
- {id:"jiran-kenduri",min:8,max:85,cat:"Komuniti",title:"Kenduri Jiran",repeatable:true,
-  text:"Jiran satu lorong buat kenduri di {state}. Bau masakan sampai ke rumah kau, dan nama kau disebut supaya datang tolong / makan.",
+ {id:"jiran-kenduri-kanak",min:8,max:12,cat:"Komuniti",title:"Kenduri Jiran",repeatable:true,needParent:true,
+  text:"Jiran satu lorong buat kenduri di {state}. Bau masakan sampai ke rumah kau, dan {parent} ajak kau ikut pergi makan sama-sama.",
   choices:[
-   {label:"Pergi tolong dan makan sama",outcome:"Kau tolong angkat kerusi, lepas tu makan semeja dengan jiran yang selama ni cuma lambai dari jauh.",eff:{stats:{kebahagiaan:4,reputasi:3}}},
-   {label:"Singgah sekejap, bawa buah tangan",outcome:"Kau singgah, ucap tahniah dan borak sikit. Jiran tu nampak gembira kau datang.",eff:{stats:{kebahagiaan:2,reputasi:1},cash:-40}},
-   {label:"Tak pergi, penat",outcome:"Kau rehat di rumah dengar bunyi kenduri dari jauh. Esok jiran hantar sebekas lauk ke pintu.",eff:{stats:{kesihatan:2,kebahagiaan:1}}}]},
+   {label:"Ikut {parent} pergi makan dan main",outcome:"Kau ikut {parent} pergi kenduri jiran satu lorong. Lepas makan, kau main dengan budak-budak lorong sampai {parent} panggil balik.",eff:{parent:3,stats:{kebahagiaan:4,reputasi:1}}},
+   {label:"Tolong susun kerusi plastik",outcome:"Di kenduri jiran satu lorong, kau tolong {parent} susun kerusi plastik dan angkat pinggan ringan. Tuan rumah puji kau rajin, lepas tu kau makan sampai kenyang.",eff:{parent:2,stats:{kebahagiaan:3,reputasi:3,disiplin:2}}},
+   {label:"Duduk rumah siapkan kerja sekolah",outcome:"Kau duduk rumah siapkan kerja sekolah masa {parent} pergi kenduri jiran satu lorong. Baliknya {parent} bawa sebekas lauk kenduri untuk kau.",eff:{stats:{disiplin:3,kepintaran:2,kebahagiaan:1}}}]},
+ {id:"jiran-kenduri",min:13,max:85,cat:"Komuniti",title:"Kenduri Jiran",repeatable:true,
+  text:"Jiran satu lorong buat kenduri di {state}. Bau masakan sampai ke rumah kau, dan nama kau disebut supaya datang tolong angkat kerusi.",
+  choices:[
+   {label:"Pergi tolong dan makan sama",outcome:"Di kenduri jiran satu lorong, kau tolong angkat kerusi, lepas tu makan semeja dengan jiran yang selama ni cuma lambai dari jauh.",eff:{stats:{kebahagiaan:4,reputasi:3}}},
+   {label:"Singgah sekejap, bawa buah tangan",outcome:"Kau singgah kenduri jiran satu lorong, ucap tahniah pada tuan rumah dan borak sikit. Jiran tu nampak gembira kau datang.",eff:{stats:{kebahagiaan:2,reputasi:1},cash:-40}},
+   {label:"Tak pergi, penat",outcome:"Kau tak pergi kenduri jiran satu lorong, rehat di rumah dengar bunyi kenduri dari jauh. Esok jiran hantar sebekas lauk ke pintu.",eff:{stats:{kesihatan:2,kebahagiaan:1}}}]},
  {id:"hujan-lebat",min:5,max:70,cat:"Alam",title:"Hujan Lebat Petang",repeatable:true,
   text:"Hujan turun lebat tiba-tiba di {state}, jalan mula bertakung air. Rancangan petang ni memang kena ubah.",
   choices:[
@@ -3639,11 +4676,11 @@ const EVENTS: EventDef[] = [
  {id:"kucing-jalanan",min:6,max:80,cat:"Alam",title:"Kucing Ikut Balik",repeatable:true,
   text:"Seekor kucing jalanan ikut kau sampai depan rumah dan duduk pandang kau macam dah kenal lama.",
   choices:[
-   {label:"Bagi makan, biar dia lepak luar",outcome:"Dia makan, lepas tu tidur di porch macam rumah sendiri. Sejak tu dia tunggu kau tiap petang.",eff:{stats:{kebahagiaan:4},flags:{kucing_porch:true}}},
-   {label:"Ambil bela betul-betul",outcome:"Kau bawa dia periksa dan bagi nama. Rumah terasa lebih hidup dengan bunyi loceng kecil dia.",eff:{stats:{kebahagiaan:5,reputasi:1},cash:-150,flags:{ada_kucing:true}}},
-   {label:"Halau baik-baik",outcome:"Kau halau perlahan. Dia pergi, tapi esok dia ada lagi di tempat sama pandang kau.",eff:{stats:{kebahagiaan:-1}}}]},
+   {label:"Bagi makan, biar dia lepak luar",outcome:"Kucing jalanan tu makan, lepas tu tidur di porch macam rumah sendiri. Sejak tu dia tunggu kau tiap petang.",eff:{stats:{kebahagiaan:4},flags:{kucing_porch:true}}},
+   {label:"Ambil bela betul-betul",outcome:"Kau ambil bela kucing jalanan tu, bawa periksa dan bagi nama. Rumah terasa lebih hidup dengan bunyi loceng kecil dia.",eff:{stats:{kebahagiaan:5,reputasi:1},cash:-150,flags:{ada_kucing:true}}},
+   {label:"Halau baik-baik",outcome:"Kau halau kucing jalanan tu perlahan. Dia pergi, tapi esok dia ada lagi di tempat sama pandang kau.",eff:{stats:{kebahagiaan:-1}}}]},
  {id:"cikgu-tegur",min:8,max:17,cat:"Sekolah",title:"Kena Tegur Cikgu",needSchool:true,repeatable:true,
-  text:"Cikgu tegur kau depan kelas sebab kerja tak siap / bising masa dia mengajar. Muka panas, kawan sebelah buat-buat tak dengar.",
+  text:"Cikgu tegur kau depan kelas sebab kerja rumah tak siap. Muka panas, kawan sebelah buat-buat tak dengar.",
   choices:[
    {label:"Minta maaf, siapkan kerja",outcome:"Kau minta maaf dan siapkan kerja petang tu. Cikgu angguk — teguran tu sebenarnya sebab dia ambil peduli.",eff:{stats:{disiplin:3,kepintaran:2,reputasi:1}}},
    {label:"Diam, simpan rasa malu",outcome:"Kau diam sampai habis kelas. Rasa malu tu buat kau lebih berhati-hati minggu depan.",eff:{stats:{kebahagiaan:-2,disiplin:1}}},
@@ -3673,7 +4710,7 @@ const EVENTS: EventDef[] = [
    {label:"Simpan elok-elok, tengok lama",outcome:"Kau duduk lama tengok gambar tu. Rindu, tapi syukur benda tu pernah berlaku.",eff:{stats:{kebahagiaan:3}}},
    {label:"Buang, tak nak ingat",outcome:"Kau buang gambar tu. Malamnya kau fikir balik — mungkin ada benda yang tak patut dibuang.",eff:{stats:{kebahagiaan:-2}}}]},
  {id:"anak-soalan",min:24,max:60,cat:"Anak",title:"Soalan Anak",needChild:true,repeatable:true,
-  text:"Anak kau tanya soalan besar tiba-tiba masa makan: pasal kenapa orang meninggal, atau kenapa langit biru. Semua orang berhenti kunyah.",
+  text:"Anak kau tanya tiba-tiba masa makan: kenapa langit biru? Semua orang berhenti kunyah.",
   choices:[
    {label:"Jawab jujur ikut umur dia",outcome:"Kau jawab perlahan dan jujur. Dia angguk macam faham, lepas tu tanya soalan lagi susah.",eff:{stats:{kebahagiaan:4,kepintaran:1}}},
    {label:"Ajak cari jawapan sama-sama",outcome:"Korang cari jawapan sama-sama dan belajar benda baharu berdua. Masa macam ni yang dia akan ingat.",eff:{stats:{kebahagiaan:4,kepintaran:2}}},
@@ -3696,7 +4733,7 @@ const EVENTS: EventDef[] = [
    {label:"Duduk dekat {parent}",outcome:"Kau duduk rapat dengan {parent} sambil dengar cerita dalam gelap. Takut tu perlahan-lahan hilang.",eff:{parent:5,stats:{kebahagiaan:2}}},
    {label:"Beranikan diri pegang lampu suluh",outcome:"Kau jadi 'penjaga lampu' rumah malam tu. Rasa berani dan penting sangat.",eff:{stats:{disiplin:2,kebahagiaan:3,reputasi:1}}}]},
  {id:"balik-kampung",min:10,max:80,cat:"Keluarga",title:"Balik Kampung",repeatable:true,
-  text:"Ada peluang balik kampung / rumah keluarga lama hujung minggu ni. Perjalanan jauh sikit, tapi muka-muka di sana dah lama tak jumpa.",
+  text:"Ada peluang balik kampung hujung minggu ni. Perjalanan jauh sikit, tapi muka-muka di sana dah lama tak jumpa.",
   choices:[
    {label:"Balik, luang masa betul-betul",outcome:"Kau makan masakan rumah, dengar cerita lama, dan tidur dengan bunyi kampung. Balik bandar dengan hati penuh.",eff:{parent:4,stats:{kebahagiaan:5,kesihatan:1},cash:-120}},
    {label:"Balik sekejap je",outcome:"Singgah sekejap pun cukup untuk peluk orang tua dan makan sekali. Mereka faham kau sibuk.",eff:{parent:2,stats:{kebahagiaan:2},cash:-80}},
@@ -3707,6 +4744,154 @@ const EVENTS: EventDef[] = [
    {label:"Pergi, jumpa semua",outcome:"Malam tu penuh cerita lama. {friend} pun ada — korang gelak sampai perut sakit.",eff:{friend:5,stats:{kebahagiaan:5,reputasi:2},cash:-150}},
    {label:"Tak pergi, tengok gambar je",outcome:"Kau tengok gambar dari rumah. Seronok juga, tapi ada rasa tertinggal.",eff:{stats:{kebahagiaan:-1}}}]},
 ];
+
+/* ===== Event lesen & milestone umur =====
+   Kelayakan dan teks disemak semula pada masa popup hendak dipapar,
+   bukan masa ia dijana/dijadualkan. Popup lama dalam simpanan yang
+   sudah tidak layak dibuang senyap; yang masih layak ditulis semula
+   ikut umur semasa (cth umur 28 tidak lagi disebut "cukup 16"). */
+type LicenseKind = "lesen-motor"|"lesen-kereta";
+const LICENSE_META:Record<LicenseKind,{minAge:number;maxAge:number;cost:number;
+  title:string;short:string;ownFlag:string;declineFlag:string;deferFlag:string}> = {
+  "lesen-motor":{minAge:16,maxAge:45,cost:650,title:"Lesen Motor (B2)",short:"motor",
+    ownFlag:"lesen_motor",declineFlag:"lesen_motor_tak_perlu",deferFlag:"lesen_motor_tangguh_umur"},
+  "lesen-kereta":{minAge:17,maxAge:55,cost:1300,title:"Lesen Kereta (D)",short:"kereta",
+    ownFlag:"lesen_kereta",declineFlag:"lesen_kereta_tak_perlu",deferFlag:"lesen_kereta_tangguh_umur"},
+};
+function hasLicense(g:Game, kind:LicenseKind):boolean {
+  if (kind==="lesen-motor")
+    return !!(g.flags.lesen_motor||g.flags.lesen_b||g.flags.lesen_b_penuh||g.flags.lesen_motor_b);
+  return !!(g.flags.lesen_kereta||g.flags.lesen_d);
+}
+function licenseTransportNeed(g:Game, kind:LicenseKind):string|null {
+  if (g.flags.ada_motor||g.flags.ada_kereta) return null;
+  if (kind==="lesen-motor"&&hasLicense(g,"lesen-kereta")) return null;
+  if (g.job&&!g.retired)
+    return `Kerja kau di ${g.state} buat kau selalu bergantung pada bas dan tumpang orang untuk pergi balik.`;
+  if (g.studying) return "Pergi balik tempat belajar pun selalu kena tumpang orang.";
+  return null;
+}
+/* Tawaran popup: tahun pertama layak (16–17 motor / 17 kereta),
+   sekali lagi sekitar 18 jika ditangguh, lepas itu hanya bila ada
+   keperluan pengangkutan dan sekurang-kurangnya 5 tahun sejak
+   tawaran/tangguhan dewasa terakhir. "Tak perlu" hentikan terus;
+   pemain masih boleh buka sendiri dari panel Aset. */
+function licenseOfferEligible(g:Game, kind:LicenseKind):boolean {
+  const m=LICENSE_META[kind];
+  if (g.dead||hasLicense(g,kind)||g.flags[m.declineFlag]) return false;
+  if (g.age<m.minAge||g.age>m.maxAge) return false;
+  const last=g.lastSeen?.[kind];
+  const deferred=Number(g.flags[m.deferFlag]||0)||undefined;
+  if (g.age<18) return last===undefined;
+  if (g.age<=19) return true; /* tawaran sekitar 18 (cooldown semak jarak) */
+  const need=licenseTransportNeed(g,kind);
+  if (!need) return false;
+  const lastOffer=Math.max(last??0,deferred??0);
+  if (!lastOffer) return true; /* belum pernah ditawar, ada keperluan semasa */
+  return g.age-lastOffer>=5;
+}
+function licenseGuardian(g:Game):string {
+  if (g.mother?.alive&&g.father?.alive) return "Mak dan Ayah";
+  if (g.mother?.alive) return "Mak";
+  if (g.father?.alive) return "Ayah";
+  return guardianLabel(g);
+}
+/* Siapa bayar bawah 18 ikut kewangan keluarga: T20 penjaga tanggung
+   penuh, M40 separuh, B40 (atau tiada penjaga) duit pemain sendiri. */
+function licensePlayerPay(g:Game, cost:number):{pay:number;note:string} {
+  if (g.age>=18) return {pay:cost,note:""};
+  const guardian=licenseGuardian(g);
+  const hasGuardian=!!(g.mother?.alive||g.father?.alive);
+  if (hasGuardian&&g.family==="T20")
+    return {pay:0,note:`${guardian} setuju tanggung yuran ${rm(cost)} tu`};
+  if (hasGuardian&&g.family==="M40")
+    return {pay:Math.round(cost/2),
+      note:`yuran ${rm(cost)} tu ${guardian} tanggung separuh, separuh lagi duit kau`};
+  return {pay:cost,note:`yuran ${rm(cost)} tu kena guna duit simpanan kau sendiri`};
+}
+function licenseEvent(g:Game, kind:LicenseKind):PendingEvent {
+  const m=LICENSE_META[kind];
+  const {pay,note}=licensePlayerPay(g,m.cost);
+  const affordable=g.cash>=pay;
+  const need=g.age>=18?licenseTransportNeed(g,kind):null;
+  let text:string;
+  if (g.age<m.minAge+1&&g.age<18)
+    text=`Umur kau baru cukup ${m.minAge} tahun ni — dah layak ambil lesen ${m.short}${kind==="lesen-motor"?" B2":" kelas D"}. ${capFirst(note)}, dan izin ${licenseGuardian(g)} memang wajib sebab kau bawah 18.`;
+  else if (g.age<18)
+    text=`Kau dah ${g.age} tahun dan masih belum ada lesen ${m.short}${kind==="lesen-motor"?" B2":" kelas D"}. Kalau nak ambil sekarang, izin ${licenseGuardian(g)} masih wajib sebab kau bawah 18 — dan ${note}.`;
+  else
+    text=`Kau dah ${g.age} tahun dan masih belum ada lesen ${m.short}. Kalau nak senang bergerak sendiri, ${kind==="lesen-motor"?"B2":"lesen kereta kelas D"} masih boleh diambil sekarang.${need?` ${need}`:""}`;
+  const choices:Choice[]=[];
+  if (affordable) choices.push({
+    label:`Daftar lesen ${m.short}`,
+    sub:pay===0?`Yuran ${rm(m.cost)} ditanggung ${licenseGuardian(g)} · ujian JPJ`
+      :pay<m.cost?`Bahagian kau ${rm(pay)} daripada ${rm(m.cost)} · ujian JPJ`
+      :`Kos lebih kurang ${rm(m.cost)} · ujian JPJ`,
+    outcome:kind==="lesen-motor"
+      ?"Lulus ujian motor! Rasa bebas lain macam bila pegang lesen sendiri."
+      :"Lulus sekali ambil! Sekarang kau boleh pandu kereta secara sah.",
+    eff:{...(pay>0?{cash:-pay}:{}),stats:{disiplin:3,kebahagiaan:4,reputasi:1},
+      flags:{[m.ownFlag]:true,[m.declineFlag]:false}}});
+  choices.push(affordable
+    ? {label:"Belum nak ambil lagi",
+       outcome:"Kau tangguh dulu. Pengangkutan awam dan tumpang orang dulu buat masa ni.",
+       eff:{stats:{disiplin:1,kebahagiaan:-1},flags:{[m.deferFlag]:g.age}}}
+    : {label:"Tangguh dulu, kumpul duit",
+       outcome:`Duit kau belum cukup untuk yuran tu. Kau kumpul dulu sikit-sikit — lesen ${m.short} boleh diambil kemudian.`,
+       eff:{stats:{disiplin:2,kebahagiaan:-1},flags:{[m.deferFlag]:g.age}}});
+  if (g.age>=18) choices.push({
+    label:`Tak perlu lesen ${m.short}`,
+    outcome:`Kau putuskan memang tak perlu lesen ${m.short}. Hidup kau jalan elok tanpa dia — kalau berubah fikiran, pilihan ni ada dalam panel Aset.`,
+    eff:{stats:{disiplin:1,kebahagiaan:1},
+      flags:{[m.declineFlag]:true,[m.deferFlag]:g.age}}});
+  else if (!affordable) choices.push({
+    label:"Belum nak ambil lagi",
+    outcome:"Kau belum nak ambil lagi. Fikir kemudian bila duit dan masa lebih sesuai.",
+    eff:{stats:{disiplin:1},flags:{[m.deferFlag]:g.age}}});
+  const frame=milestoneFrame(g,"lesen",g.age<18?[
+    {id:"kawan-daftar",text:`Kawan-kawan sebaya kau dah mula daftar sekolah memandu seorang demi seorang.`},
+    {id:"bas-lambat",text:`Bas pagi ni lambat lagi, dan kau sampai sekolah berpeluh. Dalam bas tu juga kau terfikir pasal lesen ${m.short}.`},
+    {id:"nampak-sekolah-memandu",text:`Lalu depan sekolah memandu dekat rumah, kau tengok orang berlatih masuk petak parking perlahan-lahan.`},
+    {id:"penjaga-cadang",text:`${licenseGuardian(g)} yang mula sebut pasal lesen ${m.short} masa makan malam — katanya elok ambil masa muda-muda ni.`},
+  ]:[
+    {id:"tumpang-orang",text:`Minggu ni dah tiga kali kau tumpang orang pergi urusan sendiri. Segan tu makin lama makin terasa.`},
+    {id:"kawan-ajak-jalan",text:`Kawan ajak jalan jauh hujung minggu, tapi yang memandu selalunya dia seorang. Kau duduk sebelah je tiap kali.`},
+    {id:"iklan-sekolah-memandu",text:`Iklan sekolah memandu lalu dalam telefon kau berkali-kali minggu ni. Kali ni kau berhenti tengok betul-betul.`},
+    ...(g.job?[{id:"kerja-jauh",text:`Kerja kau sekarang buat kau selalu kena bergerak sendiri, dan bergantung pada bas dah mula ganggu jadual.`}]:[]),
+    {id:"pindah-kawasan",text:`Kawasan rumah kau ni basnya jarang lalu. Nak pergi kedai pun kena rancang awal-awal.`},
+  ]);
+  return {id:kind,category:"Kejadian",title:m.title,text:`${frame.text} ${text}`,choices};
+}
+/* Pemain buka sendiri dari Aset — langkau kekerapan tawaran popup,
+   tetapi lesen yang sudah ada / bawah umur tetap tidak ditawarkan. */
+function openLicenseEvent(prev:Game, kind:LicenseKind):Game {
+  if (prev.pending||prev.dead||hasLicense(prev,kind)
+      ||prev.age<LICENSE_META[kind].minAge) return prev;
+  const g=clone(prev);
+  g.pending=normalizePending(g,licenseEvent(g,kind));
+  if (!g.seen.includes(kind)) g.seen.push(kind);
+  g.lastSeen[kind]=g.age;
+  return g;
+}
+/* Semak semula popup tersimpan/tertunda sebelum dipapar. */
+function revalidatePending(g:Game):void {
+  const ev=g.pending;
+  if (!ev) return;
+  if (ev.id==="lesen-motor"||ev.id==="lesen-kereta"){
+    const kind=ev.id as LicenseKind;
+    g.pending=hasLicense(g,kind)||g.age<LICENSE_META[kind].minAge
+      ? null : licenseEvent(g,kind);
+    return;
+  }
+  if (ev.id==="pilihan-raya-dunia"&&g.age<18){ g.pending=null; return; }
+  if (ev.id==="pencen"&&g.age<60){ g.pending=null; return; }
+  if ((ev.id==="spm"||ev.id==="trial-spm")&&g.age>19){ g.pending=null; return; }
+  const def=EVENTS.find(e=>e.id===ev.id);
+  if (def&&(g.age<def.min||g.age>def.max)){ g.pending=null; return; }
+  /* ayat milestone umur tetap yang sudah lepas masanya tidak dipapar */
+  if (g.age>=18&&/cukup 1[67]\b|bawah 18|izin ibu bapa/i.test(ev.text||""))
+    g.pending=null;
+}
 
 function eligibleEvents(g:Game):EventDef[] {
   return EVENTS.filter(e => {
@@ -3719,12 +4904,14 @@ function eligibleEvents(g:Game):EventDef[] {
     if (e.needExp!==undefined && (!g.job || g.job.yearsExp<e.needExp)) return false;
     if (e.needRenting && !tinggalMenyewa(g)) return false;
     if (e.needSeek && (g.retired || g.studying || (g.job && g.job.yearsExp<2))) return false;
-    if (e.needChild && !(g.childrenCount>0)) return false;
-    if (e.needSpouse && !g.spouseId) return false;
-    if (e.id==="lesen-motor" && g.flags.lesen_motor) return false;
-    if (e.id==="lesen-kereta" && g.flags.lesen_kereta) return false;
+    if (e.needChild && dependentChildren(g).length===0) return false;
+    if (e.needSpouse && !partnerOf(g)) return false;
+    if ((e.id==="dating"||e.id==="bila-kahwin") && hasPartner(g)) return false;
+    if ((e.id==="lesen-motor"||e.id==="lesen-kereta")
+        && !licenseOfferEligible(g,e.id as LicenseKind)) return false;
     if (e.id==="deposit-rumah" && g.flags.ada_rumah) return false;
-    if (e.repeatable) return (g.age-(g.lastSeen[e.id]??-99))>=6;
+    if (e.id==="sewa-naik" && g.flags.ada_rumah) return false;
+    if (e.repeatable) return (g.age-(g.lastSeen[e.id]??-99))>=(e.repeatCooldown??6);
     return !g.seen.includes(e.id);
   });
 }
@@ -3737,79 +4924,109 @@ function eligibleEvents(g:Game):EventDef[] {
 const STORY_CATS = ["keluarga","persahabatan","sekolah","kesihatan","personaliti","bakat",
   "tempat","budaya","kerja","cinta","anak","komuniti","alam","teknologi","ingatan",
   "konflik","kebaikan","kehilangan","pencapaian","kewangan"] as const;
-type StoryCtx = { age:number; state:string; nameShort:string; friendShort:string; friendAlive:boolean;
+type StoryCtx = { age:number; state:string; nameShort:string; friendShort:string; friendAlive:boolean; friendMet?:boolean;
   motherAlive:boolean; fatherAlive:boolean; spouseName:string|null; childCount:number;
   jobTitle:string|null; studying:boolean; retired:boolean; interest:string; talent:string;
-  personality:string[]; siblingName:string|null; health:number; happy:number };
+  personality:string[]; siblingName:string|null; health:number; happy:number;
+  childAges?:number[]; religion?:Religion; homeArea?:string; friendOrigin?:string };
 type StoryTemplate = { id:string; cat:string; min:number; max:number; need?:string; text:string };
 const STORY_TEMPLATES:StoryTemplate[] = (()=>{
   const raw:Record<string,[number,number,string,(string|undefined)?][]> = {
   keluarga:[
-    [0,6,"Tahun ni kau ikut {parent} balik kampung. Rumah datuk nenek bau kayu dan masakan lama, dan kau tertidur dalam perjalanan pulang dengan perut kenyang."],
-    [3,12,"Petang-petang kau tolong {parent} di dapur — pegang sudu, rasa kuah, kena tegur jangan kacau periuk. Benda kecil macam tu yang tinggal dalam ingatan."],
-    [5,17,"Ada hari kau bergaduh dengan orang rumah pasal benda remeh, lepas tu makan semeja macam tak ada apa berlaku. Keluarga memang macam tu."],
+    [0,0,"Tahun pertama ni kau mula kenal suara dan muka {parent}, senyum bila diagah, dan buat bunyi ocehan 'ba-ba, ma-ma' — bunyi je lagi, belum perkataan yang bermakna. Bila {parent} dukung dan bercakap perlahan, kau senyap dengar."],
+    [0,0,"Kau mula berguling, duduk, merangkak dan berpaut untuk berdiri. Orang rumah tepuk tangan dan panggil nama kau, kau gelak dan cuba bangun lagi."],
+    [1,1,"Perkataan pertama kau keluar tahun ni — satu perkataan je, tapi orang rumah ulang berkali-kali macam lagu. Kau mula tunjuk benda yang kau nak dan faham bila {parent} kata 'mari sini'."],
+    [0,2,"Tahun ni kau ikut {parent} balik kampung. {parent} dukung kau keliling rumah, orang kampung agah kau bergilir-gilir, dan kau tertidur dalam perjalanan pulang."],
+    [3,6,"Tahun ni kau ikut {parent} balik kampung. Kau makan kuih di dapur, main di halaman sampai berpeluh, dan tertidur dalam perjalanan pulang dengan perut kenyang."],
+    [3,6,"Petang-petang kau tolong {parent} di dapur — pegang sudu, rasa kuah, kena tegur jangan kacau periuk panas. Lepas tu kau tolong susun pinggan atas meja, satu-satu."],
+    [7,12,"Petang-petang kau tolong {parent} di dapur — pegang sudu, rasa kuah, kena tegur jangan kacau periuk. Lepas tu kau tolong hidang dan basuh pinggan sendiri."],
+    [5,6,"Ada hari kau bergaduh dengan orang rumah pasal mainan atau siapa duduk depan TV. Lepas tu {parent} suruh makan, dan kau makan semeja sambil buat muka masam sekejap."],
+    [7,17,"Ada hari kau bergaduh dengan orang rumah pasal benda remeh, lepas tu makan semeja macam tak ada apa berlaku. Keluarga memang macam tu."],
     [7,25,"{parent} cerita kisah zaman muda dia masa makan malam. Kau dengar sambil fikir: rupa-rupanya orang tua kita pun pernah takut dan keliru macam kita."],
     [13,30,"Kau mula perasan {parent} jalan lebih perlahan dan cepat penat. Kau tak cakap apa-apa, cuma mula tolong angkat barang tanpa disuruh."],
     [18,55,"Telefon dengan {parent} jadi lebih lama tahun ni. Bukan pasal benda besar — pasal pokok, jiran, dan siapa dah kahwin di kampung."],
     [25,70,"Kenduri keluarga tahun ni meriah dengan muka yang makin berumur dan budak-budak yang makin tinggi. Kau sedar generasi sedang bertukar tempat perlahan-lahan."],
-    [40,95,"Rumah keluarga terasa lain sekarang — lebih sunyi, tapi setiap sudut ada cerita. Kau duduk lama sikit sebelum balik, saja nak rasa suasana tu."]],
+    [40,95,"Rumah keluarga terasa lain sekarang — lebih sunyi, tapi setiap sudut ada cerita. Kau duduk lama sikit sebelum balik, saja nak rasa suasana tu."],
+    [2,2,"Tahun ni kau mula gabung dua perkataan — 'nak susu', 'nak pergi' — dan tanya ringkas 'apa tu?' sambil tunjuk benda yang kau nampak. Belum ayat lengkap, tapi orang rumah dah faham maksud kau."],
+    [3,3,"Ayat pendek tiga empat perkataan mula keluar tahun ni, dan kau mula tanya 'kenapa' untuk semua benda. Kau main pura-pura masak-masak, kayuh basikal tiga roda, dan conteng bulatan besar-besar atas kertas."],
+    [4,4,"Ayat kau makin lengkap tahun ni — kau dah boleh cerita semula benda yang berlaku di tadika, tanya banyak soalan, gunting kertas ikut garisan, dan kenal warna serta bentuk."],
+    [5,5,"Kau cakap lancar tahun ni, kenal huruf dan nombor asas, dan cuba tulis nama sendiri walaupun ada huruf terbalik. Orang rumah mula sebut-sebut pasal Darjah 1."]],
   persahabatan:[
-    [5,17,"Kau dan {friend} main sampai azan maghrib, lepas tu lari balik rumah masing-masing. Esoknya sambung lagi macam tak ada penat."],
+    [7,17,"Kau dan {friend} main sampai azan maghrib, lepas tu lari balik rumah masing-masing. Esoknya sambung lagi macam tak ada penat."],
     [10,30,"{friend} mesej benda lawak tengah malam dan korang gelak sorang-sorang depan telefon. Persahabatan lama memang tak perlukan sebab."],
     [16,40,"Kawan-kawan makin sibuk dengan hidup masing-masing tahun ni. Bila dapat lepak, boraknya jadi lebih jujur daripada dulu."],
     [20,60,"Kawan lama yang dah bertahun tak jumpa tiba-tiba mesej. Borak lima minit terasa macam sambung perbualan yang terhenti sepuluh tahun lepas."],
     [25,70,"Kau perasan kawan yang kekal bukan yang selalu ada masa senang, tapi yang telefon masa kau senyap terlalu lama."],
     [35,90,"Lepak dengan {friend} sekarang boraknya pasal lutut, anak, dan orang yang dah pergi. Gelaknya masih sama macam zaman sekolah."],
-    [7,20,"Ada minggu kau dan {friend} tak berapa ngam. Lepas tu dia hulur jajan tanpa cakap apa-apa, dan korang okay balik."]],
+    [7,20,"Ada minggu kau dan {friend} tak berapa ngam. Lepas tu dia hulur jajan tanpa cakap apa-apa, dan korang okay balik."],
+    [9,17,"Kau dan {friend} teringat masa mula kenal dulu — {friendOrigin}. Dia gelak dan kata masa tu korang dua-dua malu-malu lagi."],
+    [18,50,"Borak dengan {friend} tahun ni sampai ke cerita lama: {friendOrigin}. Bertahun dah, dan dia masih ingat butiran yang kau sendiri lupa."]],
   sekolah:[
-    [3,6,"Di tadika kau belajar beratur, berkongsi krayon, dan nyanyi kuat-kuat tanpa malu. Cikgu kata kau makin berani tahun ni.","sekolah"],
+    [4,5,"Di tadika kau belajar beratur, berkongsi krayon, dan nyanyi kuat-kuat tanpa malu. Cikgu kata kau makin berani tahun ni.","sekolah"],
     [7,12,"Kantin sekolah jadi tempat paling penting tahun ni — meja kegemaran, makcik kantin yang kenal muka kau, dan kawan yang selalu minta rasa bekal.","sekolah"],
     [7,17,"Ada cikgu yang garang tapi sebenarnya sayang murid. Tahun ni kau mula faham teguran dia bukan sebab benci, tapi sebab dia nampak potensi kau.","sekolah"],
     [9,17,"Subjek yang dulu kau takut mula jadi masuk akal sikit demi sikit. Rasa puas bila jawapan sendiri betul tu lain macam.","sekolah"],
-    [10,17,"Kau terlibat persembahan / pertandingan sekolah tahun ni. Lutut menggigil masa mula, tapi lepas habis kau senyum sampai ke telinga.","sekolah"],
-    [13,17,"Bas sekolah / perjalanan ke sekolah jadi masa borak paling jujur dengan kawan. Banyak rahsia remaja lahir dalam perjalanan pendek tu.","sekolah"],
+    [10,17,"Kau terlibat persembahan tarian sekolah tahun ni. Lutut menggigil masa mula, tapi lepas habis kau senyum sampai ke telinga.","sekolah"],
+    [10,17,"Kau masuk pertandingan bercerita peringkat sekolah tahun ni. Suara bergetar masa ayat pertama, lepas tu kau jumpa rentak dan habiskan dengan yakin.","sekolah"],
+    [13,17,"Bas sekolah jadi masa borak paling jujur dengan kawan. Banyak rahsia remaja lahir dalam perjalanan pendek tu.","sekolah"],
+    [13,17,"Kau jalan kaki balik dari sekolah dengan kawan hampir tiap petang tahun ni. Borak dalam perjalanan tu selalunya lebih jujur daripada borak dalam kelas.","sekolah"],
     [13,17,"Ada hari kau rasa malu sangat di sekolah sampai nak sorok muka. Seminggu kemudian, tak ada siapa pun ingat benda tu — kecuali kau.","sekolah"],
-    [18,30,"Di tempat belajar, kau jumpa kawan daripada negeri lain dan belajar cara hidup orang. Dunia terasa lebih luas daripada {state}.","sekolah"]],
+    [18,30,"Di tempat belajar, kau jumpa kawan daripada negeri lain dan belajar cara hidup orang. Dunia terasa lebih luas daripada {state}.","sekolah"],
+    [6,6,"Di tadika tahun ni kau dah pandai tulis nama sendiri dan tolong cikgu susun kerusi lepas makan. Orang rumah mula sebut pasal Darjah 1 tahun depan.","sekolah"],
+    [7,7,"Darjah 1 bermula tahun ni — beg besar, kasut putih, dan kau mula baca ayat mudah sendiri. {parent} lambai di pagar sekolah lebih lama daripada perlu.","sekolah"]],
   kesihatan:[
-    [2,10,"Tahun ni gigi susu kau mula longgar dan cabut. Senyuman rongak tu jadi bahan gambar keluarga yang semua orang simpan."],
+    [0,1,"Gigi pertama kau mula tumbuh tahun ni — gusi gatal, semua benda nak digigit, dan {parent} asyik periksa mulut kau sambil senyum. Gigi lain menyusul sikit demi sikit."],
+    [1,1,"Langkah pertama kau tahun ni — jatuh bangun, berpaut pada sofa, lepas tu berani lepas tangan dua tiga langkah. Orang rumah jerit seronok macam kau menang pertandingan."],
+    [6,9,"Tahun ni gigi susu kau mula longgar dan cabut. Senyuman rongak tu jadi bahan gambar keluarga yang semua orang simpan."],
     [8,30,"Kau mula jaga tidur betul-betul lepas beberapa minggu badan rasa berat. Rupanya rehat pun satu kemahiran."],
     [18,50,"Badan bagi isyarat kecil tahun ni — cepat penat, mata letih. Kau mula jalan pagi dan kurang berjaga malam."],
     [30,65,"Pemeriksaan kesihatan buat kau fikir panjang. Bukan takut sangat, cuma sedar badan ni kena jaga untuk orang yang kau sayang juga."],
     [45,85,"Lutut dan belakang mula berbunyi bila bangun. Kau gelak, tapi dalam hati kau mula hormat badan yang dah bawa kau sejauh ni."],
     [60,100,"Jalan pagi jadi rutin paling tenang tahun ni. Perlahan tak apa, asal bergerak dan dapat tengok matahari naik di {state}."],
-    [12,40,"Demam beberapa hari buat kau terbaring dan fikir betapa nikmatnya sihat. Bila baik, makanan biasa pun rasa sedap luar biasa."]],
+    [12,40,"Demam beberapa hari buat kau terbaring dan fikir betapa nikmatnya sihat. Bila baik, makanan biasa pun rasa sedap luar biasa."],
+    [2,2,"Kau dah lari kecil ke sana sini tahun ni, tendang bola, naik tangga sambil berpaut, dan makan sendiri dengan sudu walaupun nasi separuh tumpah. Gigi susu kau pun hampir penuh."]],
   personaliti:[
     [10,25,"Tahun ni kau cuba jadi lebih berani bercakap depan orang. Suara masih bergetar sikit, tapi kau buat juga."],
     [13,30,"Kau makin kenal diri sendiri — apa yang kau suka, apa yang kau tak sanggup pura-pura suka. Rasa lega jadi diri sendiri."],
     [16,45,"Ada masa kau rasa hidup orang lain bergerak laju dan kau tersangkut. Lepas tu kau ingat: laluan kau bukan laluan mereka."],
     [20,60,"Kau belajar kata tidak tanpa rasa bersalah sangat. Batas yang sihat rupanya buat hubungan lebih jujur."],
-    [30,80,"Orang kata kau makin tenang sekarang. Mungkin sebab kau dah lalui cukup banyak benda untuk tahu mana yang berbaloi dirisaukan."],
-    [7,17,"Minat kau pada {interest} makin menjadi-jadi tahun ni. Orang rumah dah hafal bunyi / gaya kau bila tengah fokus."]],
+    [30,80,"Orang kata kau makin tenang sekarang. Mungkin sebab kau dah lalui cukup banyak benda untuk tahu mana yang berbaloi dirisaukan."]],
   bakat:[
-    [5,25,"Bakat {talent} kau makin nampak tahun ni. Bila buat benda tu, masa berjalan laju dan kepala rasa senyap."],
-    [8,40,"Kau berlatih {interest} diam-diam sampai orang mula perasan. Pujian pertama tu kau simpan lama dalam hati."],
+    [5,6,"{talentKid}"],
+    [7,12,"{talentSchool}"],
+    [7,12,"{interestBeat}"],
+    [13,17,"{interestBeat}"],
+    [18,75,"{interestBeat}"],
+    [13,17,"{talentBeat}"],
+    [18,75,"{talentBeat}"],
     [15,60,"Ada orang minta kau ajar benda yang kau pandai. Masa mengajar, kau sedar ilmu yang dikongsi tak pernah berkurang."],
-    [20,75,"Hobi lama kau hidupkan semula tahun ni. Tangan mungkin dah kekok, tapi rasa seronoknya sama macam dulu."],
-    [10,35,"Kau cuba benda baharu berkaitan {interest} dan gagal teruk mula-mula. Gelak dulu, lepas tu cuba lagi."]],
+    [20,75,"Hobi lama kau hidupkan semula tahun ni. Tangan mungkin dah kekok, tapi rasa seronoknya sama macam dulu."]],
   tempat:[
-    [0,20,"{state} masa kecil kau berbunyi macam ni: bunyi motor pagi, suara jiran, dan hujan yang datang tiba-tiba. Semua tu jadi latar hidup kau."],
-    [10,40,"Kedai lama tempat kau selalu pergi dah berubah / tutup tahun ni. Kau lalu depan dia dan rasa macam satu bab kecil hidup dah tamat."],
+    [3,6,"Pagi-pagi dekat {homeArea} bunyi motor orang pergi kerja, jiran buka pagar, lepas tu hujan turun atas bumbung. Kau dengar dari tingkap sambil makan roti."],
+    [7,12,"Pagi-pagi dekat {homeArea} bunyi motor orang pergi kerja, jiran buka pagar, lepas tu hujan turun atas bumbung. Kau dengar sambil sarapan dan tunggu masa pergi sekolah."],
+    [13,24,"Bunyi pagi dekat {homeArea} dah jadi biasa pada kau — motor orang pergi kerja, pagar jiran, hujan atas bumbung. Kau perasan benda tu masa bersiap keluar rumah."],
+    [25,80,"{state} masa kecil kau berbunyi macam ni: bunyi motor pagi, suara jiran, dan hujan yang datang tiba-tiba. Semua tu jadi latar hidup kau."],
+    [7,12,"Kedai runcit dekat rumah tempat kau selalu beli aiskrim dah tutup tahun ni. Papan tanda dia pun dah turun, dan kau lalu depan kedai kosong tu masa balik sekolah."],
+    [25,60,"Kedai makan lama yang kau selalu singgah dah bertukar pemilik dan nama tahun ni. Papan tanda baharu, menu pun lain — kau makan di situ sekali, lepas tu faham tempat tu bukan lagi kedai yang kau kenal."],
     [18,60,"Kau jalan-jalan di kawasan sendiri di {state} macam pelancong. Rupanya banyak sudut cantik yang kau tak pernah perasan sebab terlalu biasa."],
     [25,80,"Balik ke tempat membesar buat kau sedar jalan yang dulu terasa jauh sekarang pendek je. Bukan jalan yang berubah — kau yang membesar."],
     [30,90,"Pagi di {state} ada bau dan bunyi tersendiri. Tahun ni kau mula hargai benda biasa yang dulu kau anggap remeh."],
     [18,50,"Kau fikir pasal berpindah tempat tahun ni — bukan sebab benci {state}, cuma tertanya-tanya hidup versi lain macam mana."]],
   budaya:[
     [3,15,"Musim perayaan tahun ni rumah penuh orang dan kuih. Kau tolong susun kuih dalam balang, separuh masuk mulut sendiri."],
-    [7,30,"Rumah terbuka / kenduri di kawasan kau buat semua jiran keluar rumah. Makan, borak, dan tanya khabar orang yang lama tak nampak."],
+    [7,30,"Rumah terbuka perayaan di kawasan kau buat semua jiran keluar rumah. Makan, borak, dan tanya khabar orang yang lama tak nampak."],
+    [13,60,"Kenduri kahwin jiran satu lorong tahun ni meriah sampai ke malam. Kau tolong angkat kerusi, lepas tu makan nasi minyak sampai dua pinggan."],
     [12,50,"Kau pakai pakaian tradisional untuk majlis keluarga tahun ni. Mula-mula segan, lepas tu rasa bangga tengok gambar sendiri."],
     [20,70,"Resipi lama keluarga kau belajar betul-betul tahun ni, siap catat sukatan yang selama ni cuma 'agak-agak' kata orang tua."],
     [30,90,"Lagu lama di radio buat kau teringat perayaan zaman kecil. Kau nyanyi perlahan sambil buat kerja rumah."],
-    [5,40,"Pasar malam / bazaar di {state} jadi acara keluarga tahun ni — bau makanan, lampu terang, dan budak-budak berlari antara gerai."]],
+    [5,6,"Kau ikut {parent} pergi pasar malam dekat {homeArea} tahun ni — pegang tangan {parent} kuat-kuat, bau makanan di mana-mana, dan kau pilih kuih sendiri di satu gerai."],
+    [7,40,"Pasar malam di {state} jadi acara keluarga tahun ni — bau makanan, lampu terang, dan budak-budak berlari antara gerai."],
+    [7,60,"Bazaar Ramadan di {state} jadi tempat wajib singgah petang-petang tahun ni — bau ayam percik dan kuih muih, dan kau balik bawa plastik penuh untuk berbuka.","ramadan"]],
   kerja:[
     [18,59,"Rakan sekerja tahun ni ada yang buat hari berat jadi ringan. Gelak kecil di pantri kadang-kadang lebih membantu daripada cuti.","kerja"],
     [18,59,"Bos bagi tanggungjawab baharu dan kau rasa bangga campur takut. Malam tu kau fikir: aku sebenarnya boleh buat benda ni.","kerja"],
     [18,59,"Perjalanan pergi kerja jadi masa fikir paling panjang tahun ni. Banyak keputusan hidup lahir dalam kesesakan jalan {state}.","kerja"],
-    [20,59,"Ada pelanggan / orang yang kau bantu ucap terima kasih dengan ikhlas. Ayat pendek tu buat kerja kau terasa bermakna semula.","kerja"],
+    [20,59,"Ada {customer} ucap terima kasih dengan ikhlas. Ayat pendek tu buat kerja kau terasa bermakna semula.","kerja"],
     [22,59,"Kau rasa bosan dengan rutin kerja tahun ni, lepas tu belajar kemahiran kecil baharu. Bosan rupanya isyarat, bukan hukuman.","kerja"],
     [25,59,"Ada pilihan moral di tempat kerja yang buat kau termenung. Kau pilih yang kau boleh tidur lena lepas tu.","kerja"],
     [30,59,"Orang baharu di tempat kerja minta tunjuk ajar daripada kau. Masa tu kau sedar kau bukan lagi orang paling muda dalam bilik.","kerja"]],
@@ -3821,37 +5038,48 @@ const STORY_TEMPLATES:StoryTemplate[] = (()=>{
     [25,75,"{spouse} ingat benda kecil yang kau sendiri lupa — makanan kegemaran, tarikh penting, cara kau bila penat. Rasa dijaga tu mahal."],
     [30,80,"Kau dan {spouse} borak pasal masa depan sambil minum teh. Rancangan tak besar, tapi berdua rasa cukup."]],
   anak:[
-    [22,50,"Anak kau mula cakap ayat penuh / tanya soalan yang susah jawab. Kau gelak, lepas tu fikir: budak ni membesar depan mata.","anak"],
+    [22,50,"Anak kau mula cakap ayat penuh tahun ni — siap cerita semula apa jadi di tadika. Kau gelak, lepas tu fikir: budak ni membesar depan mata.","anak-kecil"],
+    [24,55,"Anak kau tanya soalan yang susah jawab masa makan tahun ni. Kau jawab perlahan-lahan, dan dia angguk macam orang besar.","anak-tanya"],
     [24,55,"Anak demam beberapa malam dan kau berjaga bergilir. Penatnya luar biasa, sayangnya pun luar biasa.","anak"],
-    [26,60,"Anak mula sekolah / masuk fasa baharu tahun ni. Kau lambai di pagar lebih lama daripada perlu.","anak"],
+    [24,55,"Anak kau mula tadika tahun ni. Beg kecil dia lagi besar daripada badan, dan kau lambai di pagar lebih lama daripada perlu.","anak-tadika"],
+    [26,60,"Anak kau mula Darjah 1 tahun ni. Kasut putih, beg besar, dan kau lambai di pagar sekolah lebih lama daripada perlu.","anak-darjah1"],
     [30,70,"Anak kau dah pandai berdikari sikit demi sikit. Bangga dan sedih datang sekali — memang pakej jadi ibu bapa.","anak"],
     [35,85,"Anak telefon tanya khabar dan cerita hidup dia. Kau dengar sambil sedar peranan kau dah berubah jadi pendengar.","anak"],
     [25,60,"Main dengan anak di lantai rumah jadi masa paling jujur tahun ni. Telefon letak tepi, dunia kecil tu cukup.","anak"]],
   komuniti:[
-    [7,30,"Gotong-royong kawasan kau tahun ni buat kau kenal jiran yang selama ni cuma lambai dari jauh."],
+    [7,30,"Kau ikut {parent} gotong-royong kawasan tahun ni dan tolong kutip sampah sama-sama. Penat sikit, tapi kau kenal jiran yang selama ni cuma lambai dari jauh."],
     [15,60,"Jiran buat kenduri dan jemput satu lorong. Kau tolong angkat kerusi dan balik dengan perut penuh serta cerita baharu."],
-    [20,75,"Kau tolong aktiviti komuniti di {state} — dewan, persatuan penduduk, atau majlis kecil. Penat, tapi rasa jadi sebahagian tempat ni."],
-    [30,90,"Jiran sebelah makin uzur / sunyi tahun ni. Kau mula singgah tanya khabar lebih kerap, bawa makanan sikit."],
-    [10,50,"Pasar tani / gerai komuniti jadi tempat kau jumpa muka sama tiap minggu. Penjual dah tahu pesanan kau sebelum kau cakap."]],
+    [20,75,"Kau tolong gotong-royong dewan komuniti di {state} tahun ni. Penat, tapi rasa jadi sebahagian tempat ni."],
+    [30,90,"Jiran sebelah makin uzur tahun ni dan jalan pun perlahan. Kau mula singgah tanya khabar lebih kerap, bawa makanan sikit."],
+    [30,90,"Jiran sebelah tinggal sorang dan rumah dia sunyi je tahun ni. Kau mula ketuk pintu dia hujung minggu, sekadar borak dan minum teh."],
+    [10,50,"Pasar tani jadi tempat kau jumpa muka sama tiap minggu. Penjual sayur dah tahu pesanan kau sebelum kau cakap."],
+    [15,60,"Gerai komuniti dekat dewan jadi tempat kau singgah tiap hujung minggu. Makcik gerai dah hafal minuman kegemaran kau."]],
   alam:[
-    [2,12,"Hujan lebat petang-petang jadi acara main air paling seronok tahun ni, sampai {parent} jerit suruh masuk rumah."],
-    [5,30,"Kucing jalanan dekat rumah mula ikut kau. Kau bagi makan, dia bagi kepercayaan — pertukaran yang adil."],
-    [10,60,"Kau pergi sungai / pantai / taman di {state} dan duduk diam tengok air. Kepala yang serabut jadi perlahan sikit."],
-    [18,80,"Pokok yang kau tanam / jaga mula besar tahun ni. Benda hidup yang membesar perlahan ajar kau sabar."],
+    [0,2,"Hujan petang turun atas bumbung tahun ni. Kau tengok air turun dari tingkap dalam dukungan {parent}, lepas tu tertidur dengar bunyi hujan tu."],
+    [3,12,"Hujan lebat petang-petang jadi acara main air paling seronok tahun ni, sampai {parent} jerit suruh masuk rumah."],
+    [5,6,"Kucing jalanan dekat rumah mula tunggu kau dekat pagar. Kau bagi dia makan sambil {parent} tengok dari pintu, lepas tu dia gesel kaki kau dan ikut sampai depan rumah."],
+    [7,30,"Kucing jalanan dekat rumah mula ikut kau. Kau bagi makan, dia bagi kepercayaan — pertukaran yang adil."],
+    [10,60,"Kau pergi taman tasik di {state} dan duduk diam tengok air. Kepala yang serabut jadi perlahan sikit."],
+    [10,60,"Kau pergi pantai di {state} petang ni dan duduk tengok ombak sampai matahari turun. Kepala yang serabut jadi perlahan sikit.","pantai"],
+    [10,60,"Kau duduk tepi sungai di {state} dan tengok air mengalir lama-lama. Kepala yang serabut jadi perlahan sikit.","sungai"],
+    [18,80,"Pokok mangga yang kau tanam mula besar tahun ni. Benda hidup yang membesar perlahan ajar kau sabar."],
+    [25,85,"Pokok rambutan lama di halaman yang kau jaga berbuah lebat tahun ni. Kau agih buahnya kepada jiran satu lorong."],
     [25,95,"Burung pagi dan cahaya awal hari jadi jam loceng semula jadi kau sekarang. Alam tak pernah tergesa-gesa."],
     [8,45,"Cuaca panas luar biasa tahun ni buat semua orang cari teduh dan air sejuk. Kipas rumah kerja overtime."]],
   teknologi:[
-    [10,20,"Telefon / permainan jadi dunia kedua kau tahun ni. Kawan-kawan dalam talian gelak benda yang orang rumah tak faham."],
+    [10,20,"Permainan dalam telefon jadi dunia kedua kau tahun ni. Kawan-kawan dalam talian gelak benda yang orang rumah tak faham."],
+    [13,25,"Telefon kau penuh mesej kawan tahun ni — borak group tak pernah berhenti, dan kau gelak sorang-sorang depan skrin."],
     [15,40,"Gambar lama dalam telefon buat kau berhenti scroll lama. Muka-muka dalam gambar tu dah berubah, termasuk kau."],
     [20,65,"Video call dengan keluarga jauh jadi rutin tahun ni. Skrin kecil, tapi suara orang tersayang tetap sampai."],
     [25,80,"Kau belajar guna aplikasi baharu — mula-mula kekok, lepas tu ajar orang lain pula. Rasa bangga kecil yang manis."],
     [30,90,"Group chat keluarga penuh gambar makanan dan ucapan pagi. Kau balas dengan emoji, tapi sebenarnya kau baca semua."]],
   ingatan:[
-    [15,40,"Bau masakan tertentu tiba-tiba bawa kau balik ke dapur zaman kecil. Ingatan memang simpan benda yang akal lupa."],
-    [25,65,"Kau jumpa barang lama — buku, gambar, atau mainan — dan duduk lama pegang benda tu. Satu benda kecil, satu zaman penuh."],
+    [25,65,"Bau masakan tertentu tiba-tiba bawa kau balik ke dapur zaman kecil. Ingatan memang simpan benda yang akal lupa."],
+    [25,65,"Kau jumpa gambar lama masa kemas laci dan duduk lama tengok muka-muka dalam gambar tu. Satu keping gambar, satu zaman penuh."],
     [35,85,"Lagu zaman muda kau berkumandang di kedai. Kau senyum sorang-sorang, orang sebelah tak tahu kau tengah melancong ke masa lalu."],
     [45,100,"Kau cerita kisah lama kepada orang muda dan mereka dengar betul-betul. Masa tu kau sedar cerita hidup kau ada nilainya."],
-    [20,60,"Lalu depan sekolah / tempat lama buat dada rasa ketat sikit. Bukan sedih sangat — cuma rindu versi diri yang dulu."]],
+    [20,60,"Lalu depan sekolah lama kau buat dada rasa ketat sikit. Bukan sedih sangat — cuma rindu versi diri yang dulu."],
+    [25,80,"Lalu depan rumah lama keluarga buat kau perlahankan kereta. Tingkap bilik kau dulu masih sama, cuma orang dalam rumah tu dah bertukar."]],
   konflik:[
     [9,25,"Salah faham kecil dengan kawan buat suasana kekok beberapa hari. Bila akhirnya borak, rupanya dua-dua pihak terasa benda yang sama."],
     [13,35,"Kau dan orang rumah berbeza pendapat pasal masa depan kau. Suara naik sikit, lepas tu semua senyap dan fikir."],
@@ -3859,21 +5087,23 @@ const STORY_TEMPLATES:StoryTemplate[] = (()=>{
     [25,75,"Kau minta maaf untuk benda lama yang selama ni kau pendam. Ayatnya pendek, leganya panjang."],
     [30,85,"Ada hubungan yang kau putuskan untuk jaga jarak. Bukan benci — cuma kau dah tahu harga ketenangan sendiri."]],
   kebaikan:[
-    [6,30,"Kau tolong orang tua angkat barang di pasar {state}. Dia doakan kau, dan hari kau jadi ringan sampai malam."],
+    [8,30,"Kau tolong orang tua angkat barang di pasar {state}. Dia doakan kau, dan hari kau jadi ringan sampai malam."],
     [12,50,"Kawan tengah susah dan kau cuma dengar tanpa bagi nasihat. Rupanya itu yang dia perlukan masa tu."],
-    [18,70,"Kau kongsi makanan / masa dengan jiran yang tengah sempit. Benda kecil pada kau, besar pada dia."],
+    [18,70,"Kau kongsi makanan dengan jiran yang tengah sempit. Benda kecil pada kau, besar pada dia."],
+    [20,75,"Kau luang masa teman jiran sebelah ke klinik tahun ni. Dia ucap terima kasih berkali-kali dalam perjalanan balik."],
     [25,90,"Kau maafkan orang yang pernah buat kau terasa, bukan sebab dia layak, tapi sebab kau nak bebas."],
-    [8,40,"Kau bagi tempat duduk / laluan kepada orang yang lebih memerlukan. Senyuman dia buat kau rasa manusia lagi."]],
+    [8,40,"Kau bagi tempat duduk dalam bas kepada makcik yang berdiri pegang beg pasar. Senyuman dia buat kau rasa manusia lagi."],
+    [8,40,"Kau bagi laluan kepada pakcik yang jalan perlahan di pasar. Dia angguk dan doakan kau murah rezeki."]],
   kehilangan:[
     [15,45,"Kawan rapat berpindah jauh tahun ni. Mesej masih ada, tapi lepak spontan tu yang kau rindu."],
     [25,65,"Ada kerusi kosong dalam majlis keluarga tahun ni. Tak ada siapa cakap, tapi semua perasan."],
     [35,90,"Orang yang dulu selalu ada sekarang tinggal dalam cerita. Kau sebut nama dia dan senyum, walaupun mata panas sikit."],
-    [20,60,"Fasa hidup yang kau sayang dah berlalu — tempat, rutin, orang. Kau belajar rindu tak bermakna kena patah balik."],
+    [20,60,"Rutin harian yang kau sayang dah berlalu tahun ni. Kau belajar rindu tak bermakna kena patah balik."],
     [50,100,"Kawan sebaya makin kurang tahun demi tahun. Setiap pertemuan sekarang kau hargai lebih lama."]],
   pencapaian:[
-    [5,18,"Kau berjaya buat benda yang dulu kau takut — naik basikal jauh sikit, cakap depan kelas, atau tidur rumah saudara. Kecil pada orang, besar pada kau."],
+    [7,18,"Kau berjaya cakap depan kelas tahun ni walaupun lutut menggigil. Kecil pada orang, besar pada kau."],
     [12,35,"Masakan pertama yang menjadi tahun ni buat kau bangga tak habis-habis. Orang rumah kena rasa dan bagi markah."],
-    [18,60,"Kau siapkan benda yang lama tertangguh — kemas, baiki, atau habiskan buku. Rasa lega tu macam buka tingkap bilik lama."],
+    [18,60,"Kau habiskan buku yang lama tertangguh tahun ni. Rasa lega tu macam buka tingkap bilik lama."],
     [25,75,"Kau tolong orang lain capai benda penting untuk dia. Kejayaan orang yang kita sayang rupanya rasa macam kejayaan sendiri."],
     [40,95,"Kau masih belajar benda baharu pada umur ni. Orang muda terkejut, kau cuma gelak — hidup belum habis lagi."]],
   kewangan:[
@@ -3884,22 +5114,231 @@ const STORY_TEMPLATES:StoryTemplate[] = (()=>{
     out.push({id:`${cat}-${i+1}`,cat,min,max,text,need}));
   return out;
 })();
+/* Suara pencerita ikut umur: bawah 7 konkrit masa kini sahaja —
+   tiada renungan dewasa, tiada nostalgia zaman kecil (25+ sahaja). */
+const ADULT_REFLECTION_RE = /masa kecil kau|latar hidup|kepala rasa senyap|masa berjalan laju|tinggal dalam ingatan|keluarga memang macam tu|pertukaran yang adil|satu dunia baharu|bunyi latar/i;
+function talentKidText(talent:string, parent:string):string {
+  switch(String(talent||"").trim().toLowerCase()){
+    case "seni lukis": return `Kau asyik lukis rumah dan orang lidi tahun ni. Cikgu tadika tampal satu lukisan kau di dinding kelas, balik rumah kau cerita dekat ${parent} sampai tiga kali.`;
+    case "muzik": return `Kau asyik ketuk meja ikut rentak lagu tahun ni. Cikgu tadika bagi kau main tamborin masa nyanyi sama-sama, balik rumah kau nyanyi lagu tu dekat ${parent} sambil tepuk tangan.`;
+    case "sukan": return `Kau asyik lari dan tendang bola di halaman tadika tahun ni. Cikgu kata kau laju, balik rumah kau tunjuk dekat ${parent} cara kau tendang bola masuk antara dua selipar.`;
+    case "matematik": return `Kau asyik kira tangga dan susun blok ikut nombor tahun ni. Cikgu tadika bagi kau bintang sebab kira sampai dua puluh, balik rumah kau kira sudu atas meja untuk ${parent}.`;
+    case "bahasa": return `Kau cepat hafal lagu dan rima di tadika tahun ni. Cikgu bagi kau cerita semula buku bergambar depan kawan-kawan, balik rumah kau ulang cerita tu dekat ${parent} dengan gaya sendiri.`;
+    case "teknologi": return `Kau cepat pandai tekan butang mainan berbunyi dan buka lagu dalam tablet ${parent} dengan izin tahun ni. Lepas tu kau tunjuk dekat ${parent} cara berhenti dan mainkan semula lagu tu.`;
+    case "memasak": return `Kau suka tolong ${parent} gaul adunan dan tabur coklat atas biskut tahun ni. Bila biskut siap, kau bagi ${parent} rasa yang pertama dan tunggu dia kata sedap.`;
+    case "kepimpinan": return `Di tadika kau yang ajak kawan-kawan beratur dan bahagi krayon tahun ni. Cikgu suruh kau panggil kawan masuk kelas, balik rumah kau cerita dekat ${parent} macam kau cikgu kecil.`;
+    default: return `Tahun ni kau suka sangat tunjuk apa yang kau pandai buat di tadika. Cikgu puji hasil kerja kau, balik rumah kau cerita dekat ${parent} sampai tiga kali.`;
+  }
+}
+function talentSchoolText(talent:string, parent:string):string {
+  switch(String(talent||"").trim().toLowerCase()){
+    case "seni lukis": return "Kau asyik lukis dalam buku latihan tahun ni sampai kawan sebelah minta kau lukiskan untuk dia. Cikgu tampal satu lukisan kau di papan kelas.";
+    case "muzik": return "Kau cepat hafal lagu dan rentak tahun ni. Masa persembahan sekolah kau nyanyi di barisan depan dan orang rumah tepuk tangan paling kuat.";
+    case "sukan": return "Masa Pendidikan Jasmani kau antara yang paling laju tahun ni. Cikgu pilih kau masuk acara rumah sukan, dan kau berlatih petang-petang dekat rumah.";
+    case "matematik": return "Sifir dan kira-kira dalam kepala makin senang untuk kau tahun ni. Kawan sebelah selalu tanya kau dulu sebelum tanya cikgu.";
+    case "bahasa": return "Karangan kau cikgu baca kuat-kuat depan kelas tahun ni. Balik rumah kau baca semula dekat orang rumah, siap dengan suara watak sekali.";
+    case "teknologi": return "Di bilik komputer sekolah kau yang tolong kawan buka fail dan simpan kerja tahun ni. Cikgu mula panggil nama kau bila projektor buat hal.";
+    case "memasak": return `Kau mula tolong ${parent} masak benda senang tahun ni — goreng telur, buat sandwic, bancuh air. Orang rumah makan juga walaupun rupa dia biasa-biasa.`;
+    case "kepimpinan": return "Cikgu bagi kau jadi ketua kumpulan tahun ni. Kau bahagi kerja, ingatkan kawan siapkan bahagian masing-masing, dan kumpulan kau siap paling awal.";
+    default: return "Benda yang kau pandai makin nampak di sekolah tahun ni. Cikgu perasan, kawan-kawan pun mula minta kau tunjuk cara buat.";
+  }
+}
+/* ===== Minat & bakat: beat konkrit per nilai, ikut peringkat umur =====
+   Tiada template generik tukar perkataan: setiap minat ada perbuatan
+   sendiri untuk kanak-kanak 7–12, remaja 13–17 dan dewasa. Ayat
+   sokongan mesti boleh diperhatikan (meja penuh nota, kasut berlumpur,
+   buku conteng habis), bukan frasa kabur. */
+const TALENT_VALUES = ["Muzik","Sukan","Matematik","Bahasa","Seni lukis","Teknologi","Memasak","Kepimpinan"];
+const INTEREST_BEATS:Record<string,[string,string,string]> = {
+  "sains":[
+    "Tahun ni kau asyik buat eksperimen ringkas di rumah — cuka campur soda sampai berbuih, tanam kacang hijau dalam kapas basah dan ukur tinggi dia tiap pagi. Kau tanya kenapa langit biru, dan poket seluar kau penuh daun dengan batu yang kau kutip untuk diperiksa.",
+    "Tahun ni kau masuk Kelab Sains sekolah. Buku nota kau penuh soalan pelik, dan cikgu sains dah mula hafal nama kau sebab asyik angkat tangan tanya kenapa. Meja belajar kau bersepah dengan kertas kira-kira sampai orang rumah kena panggil makan dua kali.",
+    "Minat kau pada sains makin mendalam tahun ni — kau baca pasal penemuan baharu sampai lewat malam dan terangkan pada orang rumah masa makan. Buku nota lama zaman Kelab Sains pun kau simpan lagi dalam laci."],
+  "bola sepak":[
+    "Petang-petang kau main bola di padang dekat rumah sampai azan maghrib. Kasut kau penuh lumpur, lutut calar, dan orang rumah dah hafal bunyi kau balik berlari sebab takut kena marah lambat mandi.",
+    "Tahun ni kau main bola hampir tiap petang di padang sekolah dan mula dipilih masuk pasukan kelas. Kasut bola kau dah haus di hujung, dan kawan-kawan dah tahu posisi kegemaran kau tanpa perlu tanya.",
+    "Kau masih turun padang main bola dengan kawan-kawan hujung minggu tahun ni. Badan cepat penat berbanding dulu, tapi tendangan kau masih orang puji — dan kasut berlumpur tetap tersadai tepi pintu."],
+  "memasak":[
+    "Tahun ni kau mula tolong di dapur betul-betul — kupas bawang sampai mata berair, goreng telur sendiri dan bancuh air untuk orang rumah. Pinggan hasil tangan kau licin walaupun rupa masakan tu biasa-biasa.",
+    "Kau dah berani masak lauk senang untuk keluarga tahun ni dan mula catat sukatan dalam buku nota dapur. Orang rumah mula minta kau masak menu kegemaran mereka hujung minggu.",
+    "Dapur jadi tempat kau tenangkan kepala tahun ni — kau cuba resipi baharu, rasa, tambah garam sikit, rasa lagi. Orang yang makan masakan kau mula minta resipi, dan kau tulis sukatan yang selama ni cuma agak-agak."],
+  "muzik":[
+    "Tahun ni kau cepat hafal lagu dan asyik nyanyi masa mandi sampai orang rumah gelak dengar dari luar bilik air. Kau ketuk meja ikut rentak dan minta diajar lagu yang kau dengar di radio.",
+    "Kau berlatih lagu kegemaran berulang-ulang tahun ni sampai jari dan suara dah hafal sendiri. Kawan-kawan mula minta kau nyanyi atau main masa majlis kelas, dan kau simpan senarai lagu dalam buku nota.",
+    "Muzik masih jadi peneman tetap kau tahun ni — lagu lama dalam kereta, berlatih sikit-sikit di rumah, dan orang rumah dah hafal lagu yang kau ulang tiga kali berturut-turut."],
+  "membaca":[
+    "Tahun ni kau pinjam buku perpustakaan sekolah tiap minggu dan baca bawah selimut dengan lampu suluh. Beg sekolah kau berat sebelah sebab ada buku cerita tebal yang kau tak sanggup tinggal.",
+    "Kau habiskan novel tebal dalam masa seminggu tahun ni dan mula tukar-tukar buku dengan kawan. Meja kau ada timbunan buku yang belum pulang ke perpustakaan, dan orang rumah kena panggil dua kali masa makan sebab kau tengah bab klimaks.",
+    "Kau masih curi masa membaca tahun ni — atas katil sebelum tidur, masa tunggu giliran, dalam perjalanan. Rak buku kau makin penuh dan kau dah mula bagi pinjam buku kegemaran pada orang yang kau percaya je."],
+  "berkebun":[
+    "Tahun ni kau tanam cili dan kacang panjang dalam pasu tepi rumah dan siram tiap petang sebelum mandi. Bila tunas pertama keluar, kau panggil orang rumah tengok macam jumpa harta.",
+    "Kebun kecil kau makin menjadi tahun ni — kau semai benih, cabut rumput dan catat pokok mana dah berbuah. Orang rumah mula petik cili dan daun sup hasil tangan kau untuk masak.",
+    "Kau luang pagi hujung minggu di kebun tahun ni — siram, baja, cantas daun kering. Hasil tuaian kau agih pada jiran, dan tangan kau selalu ada tanah bawah kuku lepas berkebun."],
+  "memancing":[
+    "Tahun ni kau ikut orang rumah memancing di parit dan sungai dekat kawasan kau. Kau yang pegang bekas umpan, dan ikan pertama yang kau dapat — kecil je — kau cerita seminggu tak habis.",
+    "Kau dah ada joran sendiri tahun ni dan tahu lubuk mana ikan selalu makan umpan. Balik memancing baju kau bau sungai, dan orang rumah dah sedia kuali kalau ada hasil.",
+    "Memancing jadi alasan kau duduk diam tepi air tahun ni — joran terpacak, bekal kopi di sebelah, telefon senyap. Ada hari balik tangan kosong, tapi kepala tetap ringan."],
+  "teknologi":[
+    "Tahun ni kau yang tolong orang rumah betulkan tetapan telefon dan ajar cara simpan gambar. Di bilik komputer sekolah, kawan sebelah selalu tanya kau dulu bila skrin dia sangkut.",
+    "Kau mula belajar buat benda sendiri dengan komputer tahun ni — edit gambar, cuba tulis arahan ringkas, bongkar kenapa aplikasi tak jalan. Meja kau penuh kabel dan nota kata laluan yang kau sorok elok-elok.",
+    "Teknologi makin sebati dengan hidup kau tahun ni — kau yang orang cari bila Wi-Fi buat hal, dan kau cuba alat baharu dengan baca panduan sampai habis sebelum tekan apa-apa."],
+  "seni":[
+    "Buku conteng kau habis sebulan sekali tahun ni — muka orang, rumah, kereta, semua kau lukis. Dinding bilik penuh kertas lukisan yang orang rumah tampal, dan pensel warna kau tinggal pendek-pendek.",
+    "Tahun ni kau lukis dalam buku latihan sampai kawan-kawan minta kau lukiskan muka mereka. Kau mula belajar bayang dan warna betul-betul, dan satu lukisan kau cikgu tampal di papan kelas.",
+    "Kau masih melukis tahun ni bila ada masa lapang — buku lakaran dalam beg, pensel sentiasa tajam. Orang yang nampak hasil kau mula tanya berapa lama kau dah berlatih."],
+  "sukan":[
+    "Tahun ni kau antara yang paling laju masa Pendidikan Jasmani dan petang-petang kau berlatih lari keliling taman. Kasut sukan kau cepat haus, dan orang rumah kena beli yang baharu sebelum hujung tahun.",
+    "Kau masuk acara rumah sukan dan berlatih ikut jadual tahun ni — bangun awal, regangan, catat masa larian sendiri. Pingat atau sijil pertama kau simpan elok-elok dalam laci.",
+    "Kau masih bersukan ikut kemampuan tahun ni — joging, badminton atau futsal dengan kawan. Badan penat cara yang sedap, dan baju sukan kau sentiasa tersidai tepi tingkap."],
+  "filem":[
+    "Tahun ni kau hafal dialog filem kegemaran dan ulang babak lucu sampai orang rumah pun boleh sambung ayatnya. Kau lukis poster filem versi kau sendiri dalam buku conteng.",
+    "Kau mula tengok filem dengan mata lain tahun ni — perasan cara kamera bergerak dan kenapa babak tertentu buat kau sebak. Kawan-kawan minta cadangan filem daripada kau tiap hujung minggu.",
+    "Malam filem jadi acara tetap kau tahun ni — senarai filem nak tengok makin panjang, dan kau boleh borak pasal pengarah kegemaran sampai orang sebelah menguap."],
+  "kembara":[
+    "Tahun ni kau simpan tiket bas dan risalah tempat yang kau pergi dengan keluarga dalam satu kotak kasut. Peta dalam buku teks kau tengok lama-lama, jari ikut jalan ke negeri yang kau belum sampai.",
+    "Kau mula rancang perjalanan sendiri tahun ni — semak laluan bas, kira duit poket, senarai tempat nak singgah. Beg galas kau sentiasa sedia tepi almari, tunggu cuti sekolah.",
+    "Kau curi masa berjalan tengok tempat baharu tahun ni, dekat atau jauh. Gambar dalam telefon penuh papan tanda dan makanan tempat orang, dan kau dah ada senarai tempat seterusnya."],
+  "perniagaan":[
+    "Tahun ni kau jual pemadam dan pelekat lebihan pada kawan kelas dan kira untung dalam buku nota kecil. Duit syiling kau susun ikut nilai dalam tabung, siap catat jumlah tiap minggu.",
+    "Kau mula jual benda kecil-kecilan tahun ni — kuih, aksesori, servis tolong kawan — dan catat modal dengan untung dalam buku nota. Orang rumah terkejut tengok kira-kira kau kemas.",
+    "Kepala kau asyik kira peluang tahun ni — harga barang, kos, margin. Kau perasan kedai mana yang laku dan kenapa, dan nota idea bisnes kau makin tebal dalam telefon."],
+  "bahasa":[
+    "Tahun ni kau cepat hafal perkataan baharu dan suka betulkan ejaan kawan sebelah. Karangan kau cikgu baca kuat-kuat depan kelas, balik rumah kau baca semula siap dengan suara watak.",
+    "Kau mula tulis puisi dan cerita pendek dalam buku nota tahun ni dan belajar bahasa lain sikit-sikit daripada video. Kawan-kawan minta kau semak karangan mereka sebelum hantar.",
+    "Kau masih seronok dengan perkataan tahun ni — baca kamus macam baca novel, perasan ayat yang sedap bunyinya, dan orang mula minta kau tolong tulis surat atau ucapan."],
+  "kereta":[
+    "Tahun ni kau kenal bunyi enjin kereta orang rumah dan hafal nama model kereta yang lalu depan rumah. Mainan kereta kau berbaris ikut warna, dan kau lukis kereta impian dalam buku conteng.",
+    "Kau mula faham cara enjin dan gear bekerja tahun ni — tengok video, tanya orang yang pandai, catat dalam nota. Bila kereta orang rumah bunyi pelik, kau yang pertama perasan.",
+    "Kereta masih buat kau berpaling tengok tahun ni — bunyi enjin, bentuk lampu, cara orang jaga kereta lama. Kau tahu beza model ikut tahun dan boleh borak pasal tu lama-lama."],
+  "fotografi":[
+    "Tahun ni kau pinjam telefon orang rumah untuk ambil gambar kucing, pokok dan langit petang. Gambar yang elok kau tunjuk semua orang, yang kabur kau padam senyap-senyap.",
+    "Kau mula belajar sudut dan cahaya tahun ni — bangun awal sebab cahaya pagi cantik, dan galeri telefon kau penuh gambar yang kau tapis satu-satu. Kawan-kawan minta kau ambil gambar mereka sebab hasil kau elok.",
+    "Kamera atau telefon sentiasa dalam tangan kau tahun ni bila keluar — kau perasan cahaya jatuh atas bangunan lama dan muka orang masa gelak. Album gambar kau jadi arkib keluarga tanpa dirancang."],
+  "permainan video":[
+    "Tahun ni kau main permainan video dengan kawan-kawan lepas siap kerja sekolah dan hafal jalan pintas dalam permainan tu. Orang rumah kena ingatkan masa main dah habis, dan kau janji 'satu pusingan lagi' berkali-kali.",
+    "Kau dan kawan-kawan ada pasukan sendiri dalam permainan tahun ni — berlatih strategi, borak dalam talian sampai gelak sorang-sorang depan skrin. Meja kau ada nota kod dan jadual perlawanan.",
+    "Kau masih main permainan video untuk tenangkan kepala tahun ni, cuma sekarang kau yang kawal masa sendiri. Kawan lama dalam talian masih tegur bila nampak nama kau muncul."],
+  "matematik":[
+    "Sifir dan kira-kira dalam kepala makin senang untuk kau tahun ni. Kawan sebelah selalu tanya kau dulu sebelum tanya cikgu, dan buku latihan kau penuh kiraan tambahan yang kau buat sendiri.",
+    "Kau mula seronok dengan soalan matematik yang susah tahun ni — kertas conteng penuh jalan kira, dan cikgu mula bagi kau soalan cabaran lepas siap kerja kelas.",
+    "Nombor masih senang dengan kau tahun ni — kira baki, bahagi bil, semak resit, semua dalam kepala. Orang mula hulur kira-kira susah pada kau macam kau kalkulator berjalan."],
+};
+const INTEREST_ALIASES:Record<string,string> = {
+  "seni lukis":"seni","melukis":"seni","lukisan":"seni","gaming":"permainan video",
+  "game":"permainan video","bola":"bola sepak","membaca buku":"membaca",
+};
+function interestKey(interest:string):string {
+  const k=String(interest||"").trim().toLowerCase();
+  return INTEREST_ALIASES[k]||k;
+}
+function interestBeatText(interest:string, age:number):string {
+  const band = age<=12?0:age<=17?1:2;
+  const beat = INTEREST_BEATS[interestKey(interest)];
+  if (beat) return beat[band];
+  const label = lowFirst(String(interest||"benda kegemaran kau").trim())||"benda kegemaran kau";
+  return band===0
+    ? `Tahun ni kau asyik cari masa untuk ${label} lepas sekolah — barang-barang dia bersepah atas meja sampai orang rumah kena ingatkan kemas sebelum makan.`
+    : band===1
+    ? `Minat kau pada ${label} makin serius tahun ni — kau luang masa tiap minggu untuknya dan kawan-kawan dah tahu itu benda kau. Meja belajar kau ada kesan dia di mana-mana.`
+    : `Kau masih luang masa untuk ${label} tahun ni walaupun hidup makin sibuk. Barang-barang dia ada sudut sendiri di rumah, dan orang yang kenal kau tahu jangan usik sudut tu.`;
+}
+const TALENT_BEATS:Record<string,[string,string]> = {
+  "seni lukis":[
+    "Tahun ni lukisan kau makin kemas — kawan-kawan minta kau lukiskan muka dan nama mereka dalam buku latihan. Cikgu seni tampal hasil kau di papan kelas dan kau pura-pura tak kisah, padahal bangga.",
+    "Orang mula minta kau lukiskan sesuatu untuk majlis dan hadiah tahun ni. Buku lakaran kau penuh muka orang yang kau perhati diam-diam, dan tangan kau makin yakin setiap kali pensel menyentuh kertas."],
+  "muzik":[
+    "Tahun ni kau cepat tangkap lagu baharu dan kawan-kawan minta kau ajar rentaknya. Masa persembahan sekolah kau di barisan depan, dan orang rumah tepuk tangan paling kuat.",
+    "Bakat muzik kau orang mula guna tahun ni — majlis keluarga, acara komuniti, kau yang dipanggil naik. Kau berlatih lagu sampai hafal, dan alat muzik kau sentiasa dalam keadaan sedia."],
+  "sukan":[
+    "Masa Pendidikan Jasmani kau masih antara yang paling laju tahun ni dan cikgu pilih kau wakil sekolah. Kau berlatih petang-petang, kasut sukan haus, dan pingat pertama kau gantung tepi katil.",
+    "Badan kau masih ingat rentak sukan tahun ni — orang ajak kau masuk pasukan kejiranan atau acara komuniti. Kau mungkin tak selaju dulu, tapi bacaan permainan kau orang hormat."],
+  "matematik":[
+    "Soalan matematik yang kawan-kawan sangkut, kau selesaikan atas kertas conteng tahun ni. Cikgu mula bagi kau soalan tambahan, dan buku nota kau penuh jalan kira yang kemas.",
+    "Orang mula hulur kira-kira penting pada kau tahun ni — bajet, bahagi kos, semak angka. Kau kira dalam kepala, lepas tu semak sekali lagi atas kertas sebab kau tak suka silap."],
+  "bahasa":[
+    "Karangan dan ucapan kau cikgu selalu jadikan contoh tahun ni. Kawan-kawan minta kau semak ayat mereka, dan buku nota kau penuh puisi serta peribahasa yang kau kutip.",
+    "Orang mula minta kau tulis dan semak ayat penting tahun ni — surat, ucapan, teks majlis. Kau perasan perkataan yang salah tempat macam orang lain perasan bunyi enjin pelik."],
+  "teknologi":[
+    "Di sekolah kau yang kawan-kawan cari bila komputer sangkut tahun ni, dan cikgu panggil nama kau bila projektor buat hal. Kau mula belajar buat benda sendiri dengan komputer di rumah.",
+    "Kau jadi orang yang keluarga dan kawan telefon bila alat buat hal tahun ni. Kau baca panduan, cuba satu-satu, dan selalunya benda tu hidup semula di tangan kau."],
+  "memasak":[
+    "Kau dah boleh masak lauk senang untuk orang rumah tahun ni dan mula ubah sukatan ikut selera sendiri. Pinggan hasil tangan kau licin, dan orang rumah mula minta menu yang sama lagi.",
+    "Masakan kau orang mula tempah untuk majlis kecil tahun ni. Dapur kau kemas ikut cara kau, rempah tersusun ikut label, dan kau rasa masakan sendiri sebelum hidang macam chef betul."],
+  "kepimpinan":[
+    "Cikgu bagi kau ketua kumpulan dan jawatan kecil dalam kelas tahun ni. Kau bahagi kerja, ingatkan kawan siapkan bahagian masing-masing, dan kumpulan kau siap paling awal.",
+    "Orang mula pandang kau bila kumpulan perlukan keputusan tahun ni — mesyuarat, majlis, urusan komuniti. Kau dengar semua orang dulu, lepas tu buat keputusan dan tanggung sama-sama."],
+};
+function talentBeatText(talent:string, age:number, parent:string):string {
+  if (age<=6) return talentKidText(talent,parent);
+  if (age<=12) return talentSchoolText(talent,parent);
+  const beat = TALENT_BEATS[String(talent||"").trim().toLowerCase()];
+  if (beat) return beat[age<=17?0:1];
+  return age<=17
+    ? "Benda yang kau pandai makin orang perasan di sekolah tahun ni — cikgu bagi kau tanggungjawab yang guna kelebihan tu, dan kawan-kawan mula minta kau tunjuk cara buat."
+    : "Kelebihan yang kau ada sejak muda masih orang guna tahun ni — bila ada urusan yang perlukan kepandaian tu, nama kau yang disebut dulu.";
+}
+function homeAreaLabel(g:Game):string {
+  const density = g.worldState?.area?.density;
+  if (typeof density==="number") return density>=65 ? "taman perumahan kau"
+    : density<=42 ? "kampung kau" : "kawasan rumah kau";
+  return RURAL_STATES.includes(g.state) ? "kampung kau" : "kawasan rumah kau";
+}
+function customerLabel(jobTitle:string|null):string {
+  const j=jobTitle||"";
+  if (/Guru|Pensyarah/.test(j)) return "murid yang kau ajar";
+  if (/Doktor|Jururawat/.test(j)) return "pesakit yang kau jaga";
+  if (/Chef|Pembantu Dapur/.test(j)) return "pelanggan yang rasa masakan kau";
+  if (/Rider|Pemandu/.test(j)) return "pelanggan yang tunggu penghantaran kau";
+  if (/Polis|Tentera|Pengawal/.test(j)) return "orang awam yang kau tolong";
+  if (/Petani|Nelayan/.test(j)) return "pembeli hasil kau di pasar";
+  if (/Peniaga|Usahawan|Pembantu Kedai|Eksekutif Pemasaran/.test(j)) return "pelanggan kedai kau";
+  return "pelanggan yang kau layan";
+}
 function storyFill(text:string, ctx:StoryCtx):string {
   const parent = ctx.motherAlive?"Mak":ctx.fatherAlive?"Ayah":"keluarga";
-  return text.replaceAll("{friend}",ctx.friendShort).replaceAll("{parent}",parent)
+  return text.replaceAll("{talentKid}",talentKidText(ctx.talent,parent))
+    .replaceAll("{talentSchool}",talentSchoolText(ctx.talent,parent))
+    .replaceAll("{interestBeat}",interestBeatText(ctx.interest,ctx.age))
+    .replaceAll("{talentBeat}",talentBeatText(ctx.talent,ctx.age,parent))
+    .replaceAll("{homeArea}",ctx.homeArea||"kawasan rumah kau")
+    .replaceAll("{friendOrigin}",ctx.friendOrigin||"korang mula kenal masa sekolah rendah")
+    .replaceAll("{friend}",ctx.friendShort).replaceAll("{parent}",parent)
+    .replaceAll("{customer}",customerLabel(ctx.jobTitle))
     .replaceAll("{mother}","Mak").replaceAll("{father}","Ayah")
     .replaceAll("{state}",ctx.state).replaceAll("{name}",ctx.nameShort)
-    .replaceAll("{interest}",ctx.interest).replaceAll("{talent}",ctx.talent)
+    .replaceAll("{interest}",lowFirst(ctx.interest)).replaceAll("{talent}",lowFirst(ctx.talent))
     .replaceAll("{job}",ctx.jobTitle||"kerja kau")
     .replaceAll("{spouse}",ctx.spouseName||"pasangan kau")
     .replaceAll("{sibling}",ctx.siblingName||"adik-beradik kau");
 }
 function templateEligible(t:StoryTemplate, ctx:StoryCtx):boolean {
   if (ctx.age<t.min||ctx.age>t.max) return false;
+  /* audit umur: bayi/kanak-kanak kecil tidak pinjam cerita budak besar */
+  if (ctx.age<3 && !["keluarga","kesihatan","alam","tempat","budaya"].includes(t.cat)) return false;
+  if (ctx.age<7 && /mesej|telefon|lepak mamak|rakan sekerja|bos |cinta|kahwin|sekolah(?!.*tadika)/i.test(t.text)
+      && !/tadika/i.test(t.text)) return false;
+  /* suara ikut umur: renungan dewasa haram bawah 7, nostalgia
+     mengenang zaman kecil hanya 25 tahun ke atas */
+  if (ctx.age<7 && ADULT_REFLECTION_RE.test(t.text)) return false;
+  if (ctx.age<25 && /masa kecil kau|zaman kecil|balik ke tempat membesar/i.test(t.text)) return false;
+  /* tangga perkembangan 0–6: milestone tidak boleh melompat peringkat */
+  if (ctx.age===0 && /perkataan pertama|langkah pertama|berlari|gabung dua perkataan|ayat pendek|tanya/i.test(t.text)) return false;
+  if (ctx.age===1 && /gabung dua perkataan|ayat pendek|tanya[^.]*kenapa|berlari kecil|lari kecil/i.test(t.text)) return false;
+  if (ctx.age===2 && /ayat pendek|tanya[^.]*kenapa/i.test(t.text)) return false;
+  if (t.cat==="persahabatan" && !(ctx.friendMet ?? ctx.friendAlive)) return false;
   if (t.need==="sekolah" && !(ctx.age<=17||ctx.studying)) return false;
   if (t.need==="kerja" && !ctx.jobTitle) return false;
   if (t.need==="anak" && ctx.childCount<=0) return false;
+  if (t.need==="ramadan" && ctx.religion!=="Islam") return false;
+  if (t.need==="pantai" && !COASTAL_STATES.includes(ctx.state)) return false;
+  if (t.need==="sungai" && !RURAL_STATES.includes(ctx.state)) return false;
+  const childAges=ctx.childAges||[];
+  if (t.need==="anak-kecil" && !childAges.some(a=>a>=3&&a<=5)) return false;
+  if (t.need==="anak-tanya" && !childAges.some(a=>a>=6&&a<=10)) return false;
+  if (t.need==="anak-tadika" && !childAges.some(a=>a===4)) return false;
+  if (t.need==="anak-darjah1" && !childAges.some(a=>a===7)) return false;
   if (t.text.includes("{friend}") && !ctx.friendAlive) return false;
+  if (t.text.includes("{friendOrigin}") && !ctx.friendOrigin) return false;
   if (t.text.includes("{parent}") && !ctx.motherAlive && !ctx.fatherAlive) return false;
   if (t.text.includes("{spouse}") && !ctx.spouseName) return false;
   if (t.text.includes("{sibling}") && !ctx.siblingName) return false;
@@ -3908,7 +5347,7 @@ function templateEligible(t:StoryTemplate, ctx:StoryCtx):boolean {
 function storyCatWeight(cat:string, ctx:StoryCtx, recent:string[]):number {
   const a=ctx.age;
   const band:Record<string,number> =
-    a<3 ? {keluarga:10,alam:6,kesihatan:4,tempat:4,budaya:3,persahabatan:2}
+    a<3 ? {keluarga:10,alam:6,kesihatan:5,tempat:3,budaya:3}
     : a<7 ? {keluarga:9,sekolah:7,alam:6,persahabatan:5,budaya:4,tempat:4,bakat:4,kebaikan:3}
     : a<=12 ? {sekolah:9,persahabatan:8,keluarga:7,alam:5,bakat:5,budaya:4,tempat:4,komuniti:3,teknologi:3,kebaikan:3,personaliti:3}
     : a<=17 ? {sekolah:8,persahabatan:8,personaliti:6,cinta:4,teknologi:4,keluarga:5,bakat:5,konflik:4,budaya:3,alam:3,pencapaian:3}
@@ -3965,24 +5404,683 @@ function storyCtxFromGame(g:Game):StoryCtx {
   const spouse = g.spouseId ? (g.npcs||[]).find(n=>n.id===g.spouseId) : null;
   const sibling = (g.npcs||[]).find(n=>n.alive && n.relationToPlayer==="Adik-beradik");
   return { age:g.age, state:g.state, nameShort:g.nameShort, friendShort:g.friendShort,
-    friendAlive:g.friendMet&&g.friend.alive, motherAlive:g.mother.alive, fatherAlive:g.father.alive,
-    spouseName:spouse?.alive?spouse.name.split(" ")[0]:null, childCount:g.childrenCount||0,
+    friendAlive:g.friendMet&&g.friend.alive, friendMet:g.friendMet,
+    motherAlive:g.mother.alive, fatherAlive:g.father.alive,
+    spouseName:spouse?.alive?firstNameOf(spouse.name):null,
+    childCount:livingChildren(g).length,
+    childAges:livingChildren(g).map(n=>n.age), religion:g.religion,
     jobTitle:g.job?.title||null, studying:!!g.studying, retired:g.retired,
     interest:(g.interests||[])[0]||"benda kegemaran kau", talent:g.talent||"bakat kau",
-    personality:g.personality||[], siblingName:sibling?sibling.name.split(" ")[0]:null,
-    health:g.stats.kesihatan, happy:g.stats.kebahagiaan };
+    personality:g.personality||[], siblingName:sibling?firstNameOf(sibling.name):null,
+    health:g.stats.kesihatan, happy:g.stats.kebahagiaan, homeArea:homeAreaLabel(g),
+    friendOrigin:g.flags.kawan_asal_ayat?String(g.flags.kawan_asal_ayat):undefined };
 }
+/* ===== CERITA UMUR 0–6 =====
+   Beat perkembangan bukan lagi skrip tetap ikut umur. Setiap umur
+   1–5 ada pool besar (teras tanpa syarat khas sahaja sudah melebihi
+   14), pencapaian utama ada julat umur yang dipilih sekali untuk
+   hidup ini dan disimpan dalam flags, dan beat bersyarat hanya
+   layak bila keadaan itu memang wujud dalam simpanan: adik-beradik
+   dan umur mereka, penjagaan datuk/nenek/pengasuh/taska, kerja syif
+   atau pejabat Mak/Ayah, kampung/taman/bandar, negeri, pendapatan
+   keluarga, sifat, dan benda konkrit yang budak tu asyik buat.
+   Setiap tahun gabungan satu beat perkembangan + satu momen
+   keluarga kecil, kedua-duanya melalui anti-ulang rentas hidup
+   (belum pernah dilihat diutamakan, lepas tu paling lama tak keluar).
+   Suara konkrit masa kini: tiada renungan dewasa, tiada label
+   bakat/minat, tiada duit. Log lama tidak disentuh. */
+type EarlyCtx = {
+  age:number; state:string; family:string; parent:string; penjaga:string;
+  motherAlive:boolean; fatherAlive:boolean; syifParent:string|null;
+  pejabatParent:string|null; sibling:string|null; siblingDiff:number;
+  siblingCount:number; datuk:string|null; care:string; workMak:string;
+  workAyah:string; place:"kampung"|"taman"|"bandar"; personality:string[];
+  interest:string; tadikaMula:number; adaKucing:boolean;
+  milestones:Record<string,number>;
+};
+type EarlyBeat = { id:string; min:number; max:number; tag:string; need?:string;
+  text:(c:EarlyCtx)=>string };
+const EB = (id:string,min:number,max:number,tag:string,
+  text:(c:EarlyCtx)=>string,need?:string):EarlyBeat =>
+  ({id,min,max,tag,text,need});
+function earlyMilestones(rng:Rng):Record<string,number> {
+  const pickAge=(rows:[number,number][])=>{
+    let roll=rng(); for (const [age,p] of rows){ roll-=p; if (roll<=0) return age; }
+    return rows[rows.length-1][0];
+  };
+  return {
+    langkah:pickAge([[1,.78],[2,.22]]),
+    perkataan:pickAge([[1,.70],[2,.30]]),
+    duaPerkataan:pickAge([[2,.75],[3,.25]]),
+    ayatPenuh:pickAge([[3,.45],[4,.40],[5,.15]]),
+    tandas:pickAge([[2,.35],[3,.45],[4,.20]]),
+    basikalTiga:pickAge([[3,.60],[4,.40]]),
+    basikalRoda:pickAge([[4,.35],[5,.45],[6,.20]]),
+    huruf:pickAge([[4,.30],[5,.50],[6,.20]]),
+    tulisNama:pickAge([[5,.65],[6,.35]]),
+    gigiPertama:pickAge([[0,.55],[1,.45]]),
+    gigiPenuh:pickAge([[2,.55],[3,.45]]),
+    gigiLonggar:pickAge([[6,.40],[7,.35],[8,.25]]),
+    taliKasut:pickAge([[5,.50],[6,.50]]),
+  };
+}
+/* Senario penjagaan/kerja ditetapkan sekali dan disimpan; simpanan
+   lama umur ≤6 dapat senario deterministik ikut seed, log lama kekal. */
+function ensureEarlyFlags(g:Game){
+  if (g.flags.awal_senario) return;
+  const rng=mulberry32(((g.seed||1)^0xea117)>>>0);
+  const adaDatuk=(g.npcs||[]).some(n=>n.relationToPlayer==="Datuk/Nenek"&&npcActive(n));
+  const scenarios:[string,string,string,string][] = [
+    ["mak-rumah","mak-ayah","rumah",rng()<0.5?"pejabat":"syif"],
+    ["ayah-rumah","mak-ayah",rng()<0.5?"pejabat":"syif","rumah"],
+    ["syif-bergilir","mak-ayah","syif","pejabat"],
+    ["dua-pejabat-pengasuh","pengasuh","pejabat","pejabat"],
+    ["dua-kerja-taska","taska",rng()<0.5?"syif":"pejabat","pejabat"],
+    ...(adaDatuk?[["dua-pejabat-datuk","datuk-nenek","pejabat","syif"] as
+      [string,string,string,string]]:[]),
+  ];
+  const [senario,care,workMak,workAyah]=scenarios[Math.floor(rng()*scenarios.length)];
+  g.flags.awal_senario=senario; g.flags.awal_penjagaan=care;
+  g.flags.awal_kerja_mak=workMak; g.flags.awal_kerja_ayah=workAyah;
+  const ms=earlyMilestones(rng);
+  for (const [k,v] of Object.entries(ms)) g.flags[`awal_umur_${k}`]=v;
+  g.flags.awal_tadika_mula = care==="taska" ? 3 : rng()<0.5?4:rng()<0.7?5:6;
+}
+function earlyCtxFromGame(g:Game):EarlyCtx {
+  ensureEarlyFlags(g);
+  const siblings=(g.npcs||[]).filter(n=>n.relationToPlayer==="Adik-beradik"&&npcActive(n))
+    .sort((a,b)=>Math.abs(a.age-g.age)-Math.abs(b.age-g.age));
+  const sib=siblings[0]||null;
+  const gp=(g.npcs||[]).filter(n=>n.relationToPlayer==="Datuk/Nenek"&&npcActive(n))
+    .sort((a,b)=>(b.closeness||0)-(a.closeness||0))[0]||null;
+  const care=String(g.flags.awal_penjagaan||"mak-ayah");
+  const parent=g.mother.alive?"Mak":g.father.alive?"Ayah":guardianLabel(g);
+  const datuk=gp?grandparentLabel(gp):null;
+  const penjaga = care==="datuk-nenek"&&datuk ? datuk
+    : care==="pengasuh" ? "pengasuh kau"
+    : care==="taska" ? (g.age<4?"cikgu taska kau":"cikgu tadika kau")
+    : parent;
+  const workMak=String(g.flags.awal_kerja_mak||"pejabat");
+  const workAyah=String(g.flags.awal_kerja_ayah||"pejabat");
+  const density=g.worldState?.area?.density;
+  const milestones:Record<string,number>={};
+  for (const k of Object.keys(earlyMilestones(()=>0.5)))
+    milestones[k]=Number(g.flags[`awal_umur_${k}`]??1);
+  return {
+    age:g.age, state:g.state, family:g.family, parent, penjaga,
+    motherAlive:g.mother.alive, fatherAlive:g.father.alive,
+    syifParent: workMak==="syif"&&g.mother.alive ? "Mak"
+      : workAyah==="syif"&&g.father.alive ? "Ayah" : null,
+    pejabatParent: workMak==="pejabat"&&g.mother.alive ? "Mak"
+      : workAyah==="pejabat"&&g.father.alive ? "Ayah" : null,
+    sibling:sib?`${siblingLabel(g,sib)} ${firstNameOf(sib.name)}`:null,
+    siblingDiff:sib?sib.age-g.age:0, siblingCount:siblings.length,
+    datuk, care, workMak, workAyah,
+    place: typeof density==="number" ? density>=65?"bandar":density<=42?"kampung":"taman"
+      : RURAL_STATES.includes(g.state)?"kampung":"taman",
+    personality:g.personality||[], interest:(g.interests||[])[0]||"",
+    tadikaMula:Number(g.flags.awal_tadika_mula||4),
+    adaKucing:(g.worldState?.entities||[]).some(e=>e.alive&&e.kind==="cat"),
+    milestones,
+  };
+}
+function earlyNeedMet(need:string,c:EarlyCtx):boolean {
+  const ms=c.milestones;
+  if (need.startsWith("minat:")) return c.interest.toLowerCase()===need.slice(6);
+  switch(need){
+    case "sibling": return !!c.sibling;
+    case "tunggal": return c.siblingCount===0;
+    case "sibling-dekat": return !!c.sibling&&Math.abs(c.siblingDiff)<=3;
+    case "sibling-besar": return !!c.sibling&&c.siblingDiff>=5;
+    case "datuk-care": return c.care==="datuk-nenek"&&!!c.datuk;
+    case "datuk": return !!c.datuk;
+    case "pengasuh": return c.care==="pengasuh";
+    case "taska": return c.care==="taska";
+    case "syif": return !!c.syifParent;
+    case "pejabat": return !!c.pejabatParent;
+    case "kampung": return c.place==="kampung";
+    case "taman": return c.place==="taman";
+    case "bandar": return c.place==="bandar";
+    case "pantai-timur": return ["Kelantan","Terengganu","Pahang"].includes(c.state);
+    case "sabah": return c.state==="Sabah";
+    case "sarawak": return c.state==="Sarawak";
+    case "pantai": return COASTAL_STATES.includes(c.state);
+    case "b40": return c.family==="B40";
+    case "m40": return c.family==="M40";
+    case "t20": return c.family==="T20";
+    case "pemalu": return c.personality.includes("Pemalu")||c.personality.includes("Pendiam");
+    case "aktif": return c.personality.includes("Peramah")||c.personality.includes("Berani");
+    case "mak": return c.motherAlive;
+    case "ayah": return c.fatherAlive;
+    case "dua-ibu-bapa": return c.motherAlive&&c.fatherAlive;
+    case "tadika": return c.age>=c.tadikaMula;
+    case "belum-tadika": return c.age<c.tadikaMula;
+    case "kucing": return c.adaKucing;
+    case "ms-langkah": return c.age===ms.langkah;
+    case "lepas-langkah": return c.age>ms.langkah;
+    case "ms-perkataan": return c.age===ms.perkataan;
+    case "ada-perkataan": return c.age>=ms.perkataan;
+    case "ms-dua": return c.age===ms.duaPerkataan;
+    case "ada-dua": return c.age>=ms.duaPerkataan;
+    case "ms-ayat": return c.age===ms.ayatPenuh;
+    case "ada-ayat": return c.age>=ms.ayatPenuh;
+    case "ms-tandas": return c.age===ms.tandas;
+    case "ada-tandas": return c.age>=ms.tandas;
+    case "ms-basikal3": return c.age===ms.basikalTiga;
+    case "ms-basikalroda": return c.age===ms.basikalRoda;
+    case "ada-basikalroda": return c.age>=ms.basikalRoda;
+    case "ms-huruf": return c.age===ms.huruf;
+    case "ada-huruf": return c.age>=ms.huruf;
+    case "ms-tulis": return c.age===ms.tulisNama;
+    case "ada-tulis": return c.age>=ms.tulisNama;
+    case "ms-gigi1": return c.age===ms.gigiPertama||(c.age===1&&ms.gigiPertama===0);
+    case "ms-gigipenuh": return c.age===ms.gigiPenuh;
+    case "ada-gigipenuh": return c.age>=ms.gigiPenuh;
+    case "ms-gigilonggar": return c.age===ms.gigiLonggar;
+    case "ms-tali": return c.age===ms.taliKasut;
+    case "ada-tali": return c.age>=ms.taliKasut;
+    default: return false; /* syarat tiada dalam simpanan = tidak layak */
+  }
+}
+const earlyEligible=(b:EarlyBeat,c:EarlyCtx)=>
+  c.age>=b.min&&c.age<=b.max
+  &&(!b.need||b.need.split(",").every(n=>earlyNeedMet(n.trim(),c)));
+
+const EARLY_BEATS:EarlyBeat[]=[
+/* ---- umur 0 ---- */
+EB("awal0-senyum-agah",0,0,"agah",c=>`${c.parent} agah kau dari tepi buaian dan kau senyum lebar sampai kaki menendang-nendang. Bila ${c.parent} berhenti, kau bunyi 'eh' minta lagi.`),
+EB("awal0-berguling",0,0,"berguling",c=>`Kau berguling dari perut ke belakang atas tikar, lepas tu terkejut sendiri. ${c.parent} tepuk tangan, kau cuba berguling sekali lagi ke arah suara dia.`),
+EB("awal0-duduk-bantal",0,0,"duduk",c=>`${c.parent} dudukkan kau bersandar pada bantal sofa. Kau tegak sekejap, goyang, lepas tu rebah perlahan atas bantal sambil gelak.`),
+EB("awal0-capai-main",0,0,"capai",c=>`Mainan yang berbunyi loceng kecil tu kau capai dengan dua-dua belah tangan. Bila bunyi, kau goyang lagi kuat sampai mainan tu terlepas ke lantai.`),
+EB("awal0-pegang-jari",0,0,"pegang",c=>`Jari ${c.parent} kau genggam kuat-kuat dan tak lepas. Bila dia cuba tarik perlahan, kau tarik balik macam itu benda paling penting dalam rumah.`),
+EB("awal0-tengok-kipas",0,0,"kipas",c=>`Kipas siling jadi benda paling menarik dalam rumah. Kau tengok dia berpusing lama-lama, mulut terbuka sikit, sampai ${c.parent} gelak dan alih muka kau ke arah dia.`),
+EB("awal0-oceh",0,0,"oceh",c=>`Bunyi 'ba-ba, ma-ma' keluar dari mulut kau masa ${c.parent} tengah lipat kain. Dia jawab balik bunyi yang sama, kau balas lagi kuat.`),
+EB("awal0-bubur",0,0,"bubur",c=>`${c.parent} suap bubur cair pertama dengan sudu kecil. Muka kau berkerut rasa benda baharu, lepas tu mulut terbuka lagi minta suapan kedua.`),
+EB("awal0-tepuk-air",0,0,"mandi",c=>`Masa mandi dalam besen kau tepuk air sampai percik ke baju ${c.parent}. Dia kata 'amboi', kau tepuk lagi sekali sebab seronok dengar dia terkejut.`),
+EB("awal0-sorok-muka",0,0,"sorok",c=>`${c.parent} tutup muka dengan kain lampin lepas tu buka sambil kata 'cak'. Kau gelak tiap kali muka dia muncul, tak jemu-jemu.`),
+EB("awal0-bunyi-blender",0,0,"blender",c=>`Bunyi blender dari dapur buat kau terkejut dan menangis sekejap. ${c.parent} dukung dan tepuk belakang kau sampai bunyi tu berhenti.`),
+EB("awal0-gigi",0,0,"gigi",c=>`Gigi pertama kau mula tumbuh — gusi gatal, semua benda nak digigit. ${c.parent} periksa mulut kau dan senyum nampak putih kecil tu.`,"ms-gigi1"),
+EB("awal0-sibling-agah",0,0,"sibling",c=>`${c.sibling} baring sebelah kau atas tikar dan buat muka pelik-pelik. Kau tengok lama, lepas tu gelak sampai ${c.sibling} pun ikut gelak.`,"sibling"),
+EB("awal0-datuk-dukung",0,0,"datuk",c=>`${c.datuk} dukung kau jalan perlahan keliling ruang tamu sambil tepuk punggung kau ikut rentak. Kau tertidur atas bahu dia.`,"datuk"),
+EB("awal0-syif-balik",0,0,"syif",c=>`${c.syifParent} balik kerja syif masa kau dah tidur. Dia tengok muka kau lama-lama tepi buaian, lepas tu betulkan selimut kau perlahan-lahan.`,"syif"),
+/* ---- umur 1: teras ---- */
+EB("awal1-tepuk-amai",1,1,"tepuk",c=>`Kau dah pandai tepuk amai-amai ikut rentak lagu ${c.parent}. Tangan kau tepuk tak kena sangat, tapi bila lagu berhenti kau berhenti juga dan tunggu dia mula lagi.`),
+EB("awal1-periuk-sudu",1,1,"dapur",c=>`Di dapur kau duduk atas lantai ketuk periuk kecil dengan sudu kayu. Bunyi dia kuat satu rumah, ${c.parent} bagi kau penutup periuk pula jadi gendang kedua.`),
+EB("awal1-bubur-comot",1,1,"bubur",c=>`Bubur dalam mangkuk kau korek dengan tangan dan sapu ke muka sendiri. ${c.parent} lap pipi kau, kau hulur tangan comot tu ke muka dia pula.`),
+EB("awal1-merangkak-plastik",1,1,"merangkak",c=>`Bunyi plastik makanan dari dapur buat kau merangkak laju ke arah bunyi tu. ${c.parent} gelak kata telinga kau lagi tajam daripada semua orang dalam rumah.`),
+EB("awal1-pegang-baju-tetamu",1,1,"tetamu",c=>`Ada tetamu yang jarang datang rumah dan kau pegang baju ${c.parent} kuat-kuat sambil sorok muka separuh. Lepas lama sikit baru kau berani tengok orang tu dari tepi.`),
+EB("awal1-tunjuk-nak",1,1,"tunjuk",c=>`Kau tunjuk cawan atas meja sambil bunyi 'eh, eh' sampai ${c.parent} faham kau nak air. Bila cawan sampai tangan, kau minum puas-puas macam orang besar.`),
+EB("awal1-sorok-kain",1,1,"sorok",c=>`Kain selimut kecil kau tarik tutup muka sendiri, lepas tu buka sambil gelak. ${c.parent} buat-buat terkejut tiap kali, dan permainan tu ulang sepuluh kali.`),
+EB("awal1-jatuh-sudu",1,1,"jatuh",c=>`Sudu atas kerusi makan kau jatuhkan ke lantai, ${c.parent} kutip bagi balik. Kau jatuhkan lagi sambil tengok muka dia — permainan ni kau yang menang.`),
+EB("awal1-roti-dua-tangan",1,1,"roti",c=>`Roti sekeping kau pegang dengan dua-dua belah tangan dan gigit bucu dia perlahan-lahan. Serdak penuh atas baju, kau kutip serdak tu satu-satu masuk mulut.`),
+EB("awal1-tepuk-air-besen",1,1,"mandi",c=>`Dalam besen mandi kau tepuk air sampai basah lantai bilik air. ${c.parent} letak itik getah depan kau dan kau kejar itik tu keliling besen.`),
+EB("awal1-buka-bekas",1,1,"bekas",c=>`Bekas plastik kosong atas lantai kau buka tutup, buka tutup, sampai penutup dia kau gigit. ${c.parent} letak blok kecil dalam bekas tu, kau tuang semua keluar.`),
+EB("awal1-goyang-lagu",1,1,"lagu",c=>`Lagu dari radio dapur buat badan kau goyang kiri kanan sambil duduk. ${c.parent} tepuk tangan ikut rentak dan kau goyang lagi kuat.`),
+EB("awal1-panjat-bantal",1,1,"panjat",c=>`Bantal sofa kau panjat satu-satu sampai dapat duduk atas timbunan dia. ${c.parent} pegang belakang kau, kau lambai tangan macam dah sampai puncak.`),
+EB("awal1-blok-baldi",1,1,"blok",c=>`Blok warna-warni kau masukkan dalam baldi kecil satu-satu, lepas tu tuang semua atas tikar. Bunyi blok jatuh tu yang kau tunggu sebenarnya.`),
+EB("awal1-hulur-makan",1,1,"makan",c=>`Masa ${c.parent} makan, kau hulur tangan minta rasa lauk dalam pinggan dia. Dia bagi nasi sebutir dua, kau kunyah lama-lama macam sedap sangat.`),
+EB("awal1-tidur-dada",1,1,"tidur",c=>`Lepas minum susu kau tertidur atas dada ${c.parent} dengan tangan pegang baju dia. Dia duduk diam tak bergerak takut kau terjaga.`),
+EB("awal1-cermin",1,1,"cermin",c=>`Depan cermin almari kau tepuk bayang sendiri dan gelak. Bila ${c.parent} muncul dalam cermin sebelah kau, kau toleh cari dia yang betul.`),
+EB("awal1-berpaut-meja",1,1,"berpaut",c=>`Kau berpaut pada tepi meja dan jalan menyusur keliling dia perlahan-lahan. Sampai hujung meja kau berhenti, fikir, lepas tu pusing balik ikut jalan sama.`),
+EB("awal1-langkah-sofa",1,1,"langkah",c=>`Langkah pertama kau tahun ni — dari sofa ke tangan ${c.parent}, dua tiga langkah goyang lepas tu jatuh duduk. Orang rumah jerit seronok, kau gelak dan cuba bangun lagi.`,"ms-langkah"),
+EB("awal1-langkah-pintu",1,1,"langkah",c=>`${c.parent} duduk atas lantai hulur dua-dua belah tangan dan kau lepaskan pintu bilik, jalan terhuyung-hayang ke arah dia. Sampai je kau terus rebah dalam pelukan dia.`,"ms-langkah"),
+EB("awal1-langkah-sibling",1,1,"langkah",c=>`${c.sibling} goyang mainan berbunyi dari hujung tikar dan kau lepaskan sofa, melangkah ke arah bunyi tu. ${c.parent} ikut dari belakang dengan tangan sedia sambut.`,"ms-langkah,sibling"),
+EB("awal1-perkataan-mak",1,1,"perkataan",c=>`Perkataan pertama kau keluar jelas tahun ni masa ${c.parent} masuk pintu — satu perkataan je, tapi dia ulang berkali-kali dan telefon orang rumah suruh dengar.`,"ms-perkataan"),
+EB("awal1-perkataan-air",1,1,"perkataan",c=>`Kau tunjuk cawan dan sebut perkataan untuk air dengan bunyi yang orang rumah faham. ${c.parent} bagi air sambil sebut perkataan tu betul-betul, kau ikut separuh bunyi dia.`,"ms-perkataan"),
+EB("awal1-perkataan-bola",1,1,"perkataan",c=>`Bola kecil bergolek bawah kerusi dan kau sebut nama benda tu sambil tunjuk bawah kerusi. ${c.parent} kutipkan bola tu dan kau sebut lagi sekali dengan bangga.`,"ms-perkataan"),
+EB("awal1-gigi",1,1,"gigi",c=>`Gigi pertama kau tumbuh tahun ni dan gusi kau gatal — sudu, mainan, jari sendiri semua nak digigit. ${c.parent} bagi kau gigit kain bersih yang disejukkan.`,"ms-gigi1"),
+EB("awal1-sibling-main",1,1,"sibling",c=>`${c.sibling} susun blok jadi menara dan kau robohkan menara tu dengan sekali tepuk. ${c.sibling} buat-buat marah, lepas tu susun menara lagi tinggi untuk kau robohkan.`,"sibling"),
+EB("awal1-tunggal-patung",1,1,"tunggal",c=>`Anak patung dan kereta mainan kau susun atas tikar menghadap kau macam penonton. ${c.parent} duduk sebelah jadi penonton paling besar, kau tepuk tangan untuk semua.`,"tunggal"),
+EB("awal1-datuk-care",1,1,"datuk",c=>`Siang hari kau duduk dengan ${c.datuk} — dia suap bubur perlahan-lahan dan agah kau di beranda. Petang ${c.parent} ambil kau, kau lambai tangan ke arah ${c.datuk} dari dukungan.`,"datuk-care"),
+EB("awal1-pengasuh",1,1,"pengasuh",c=>`${c.parent} hantar kau ke rumah ${c.penjaga} pagi-pagi dengan beg kecil berisi susu dan kain selimut. Petang masa ${c.parent} ambil, kau hulur dua-dua belah tangan minta dukung.`,"pengasuh"),
+EB("awal1-taska",1,1,"taska",c=>`Di taska kau main blok atas tikar dengan budak-budak lain dan menangis sekejap masa ${c.parent} pergi. Petang dia datang ambil, kau merangkak laju ke arah pintu.`,"taska"),
+EB("awal1-syif-pagi",1,1,"syif",c=>`${c.syifParent} balik kerja syif pagi ni dan terus dukung kau sebelum tukar baju. Kau tepuk muka dia dengan tangan kecil, dia gelak walaupun mata mengantuk.`,"syif"),
+EB("awal1-kampung-ayam",1,1,"kampung",c=>`Di halaman rumah kampung kau tengok ayam jiran jalan dekat pagar dari dukungan ${c.parent}. Ayam tu bunyi, kau terkejut pegang baju ${c.parent} kuat-kuat.`,"kampung"),
+EB("awal1-bandar-tingkap",1,1,"bandar",c=>`Dari tingkap rumah kau tengok lampu kereta lalu di bawah sambil ${c.parent} dukung. Bunyi hon buat kau toleh, lepas tu kau tepuk cermin tingkap.`,"bandar"),
+EB("awal1-pemalu-tetamu",1,1,"pemalu",c=>`Tetamu hulur tangan nak dukung dan kau pusing muka sorok di bahu ${c.parent}. Lepas tetamu duduk dan borak lama, baru kau berani jeling dia dari tepi.`,"pemalu"),
+/* ---- umur 2: teras ---- */
+EB("awal2-panjat-sofa",2,2,"panjat",c=>`Sofa ruang tamu kau panjat sendiri dan turun ikut cara kau — kaki dulu, perlahan-lahan. ${c.parent} tengok dari dapur sambil pesan jangan lompat.`),
+EB("awal2-conteng-dinding",2,2,"conteng",c=>`Krayon sebatang kau jumpa dan dinding tepi pintu jadi kertas pertama kau. ${c.parent} bagi kertas besar atas lantai, kau conteng kertas tu sampai ke tepi tikar.`),
+EB("awal2-bantal-busuk",2,2,"bantal",c=>`Bantal kecil kau bawa ke mana-mana — dapur, bilik air pintu, atas kereta. Masa ${c.parent} nak basuh bantal tu, kau pegang bucu dia tak lepas.`),
+EB("awal2-tantrum-pasar",2,2,"pasar",c=>`Di pasar kau nak mainan yang tergantung tepi gerai dan menangis duduk atas lantai bila ${c.parent} kata bukan hari ni. Dia dukung kau keluar sambil pujuk dengan roti.`),
+EB("awal2-tolak-kerusi",2,2,"kerusi",c=>`Kerusi plastik kecil kau tolak keliling ruang tamu sambil bunyi 'vroom' sendiri. Bila kerusi sangkut di tikar, kau tolak lagi kuat sampai ${c.parent} kena alihkan tikar.`),
+EB("awal2-kasut-terbalik",2,2,"kasut",c=>`Kasut kau pakai sendiri pagi ni — kiri kanan tertukar. Kau jalan keliling rumah dengan kasut terbalik tu macam tak ada apa-apa yang salah.`),
+EB("awal2-makan-sudu",2,2,"makan",c=>`Nasi dalam pinggan kau suap sendiri dengan sudu besar. Separuh masuk mulut, separuh atas meja, ${c.parent} lap meja sambil kata tak apa, belajar.`),
+EB("awal2-siram-pokok",2,2,"siram",c=>`Gayung kecil kau isi air dan siram pokok tepi rumah sampai kasut kau basah. Pokok tu dapat air sikit, kaki kau dapat air banyak.`),
+EB("awal2-main-air-besen",2,2,"air",c=>`Besen air di bilik air jadi kolam kau petang ni. Kau duduk dalam dia tepuk air, ${c.parent} duduk tepi besen basah baju sebelah.`),
+EB("awal2-zip-beg",2,2,"beg",c=>`Beg ${c.parent} atas kerusi kau buka zip dia dan keluarkan semua isi satu-satu. Dompet, kunci, tisu — semua tersusun atas lantai ikut cara kau.`),
+EB("awal2-ikut-sapu",2,2,"sapu",c=>`Penyapu kecil kau pegang dan ikut ${c.parent} sapu dapur. Sampah yang dia kumpul kau sapu bersepah balik, dia gelak dan kumpul semula.`),
+EB("awal2-naik-tangga",2,2,"tangga",c=>`Tangga rumah kau naik satu-satu sambil berpaut pada dinding. Sampai atas kau duduk dan tepuk tangan untuk diri sendiri, ${c.parent} tepuk sama dari bawah.`),
+EB("awal2-sorok-langsir",2,2,"sorok",c=>`Kau sorok belakang langsir dengan kaki terkeluar jelas-jelas. ${c.parent} buat-buat cari keliling rumah, kau gelak sampai langsir bergoyang.`),
+EB("awal2-bagi-makan-patung",2,2,"patung",c=>`Anak patung kau dudukkan atas kerusi kecil dan suap nasi mainan dengan sudu. Bila nasi tumpah, kau lap mulut patung tu dengan kain.`),
+EB("awal2-kumpul-daun",2,2,"daun",c=>`Daun kering di halaman kau kumpul masuk poket seluar sampai poket kembung. Balik dalam rumah ${c.parent} keluarkan daun tu satu-satu atas meja.`),
+EB("awal2-pusing-lagu",2,2,"lagu",c=>`Lagu kegemaran kau bunyi dan kau pusing-pusing di tengah ruang tamu sampai jatuh duduk. Lepas tu bangun dan pusing lagi, ${c.parent} kira berapa kali kau jatuh.`),
+EB("awal2-buka-bekas-blok",2,2,"blok",c=>`Blok kau susun dalam bekas ikut warna yang kau suka, lepas tu tuang semua dan mula semula. ${c.parent} duduk sebelah susun menara, kau robohkan menara dia.`),
+EB("awal2-roti-kongsi",2,2,"roti",c=>`Roti dalam tangan kau koyak dua dan hulur separuh pada ${c.parent}. Dia makan bahagian dia betul-betul, kau tengok puas hati lepas tu makan bahagian kau.`),
+EB("awal2-langkah-akhirnya",2,2,"langkah",c=>`Langkah pertama kau tahun ni — kau lepaskan tepi sofa dan jalan ke arah ${c.parent} dengan tangan terangkat dua-dua belah. Jatuh dalam pelukan dia, orang rumah jerit seronok.`,"ms-langkah"),
+EB("awal2-perkataan-akhirnya",2,2,"perkataan",c=>`Perkataan pertama yang jelas keluar tahun ni masa kau tunjuk benda yang kau nak. ${c.parent} ulang perkataan tu berkali-kali dan kau sebut lagi sambil senyum.`,"ms-perkataan"),
+EB("awal2-dua-perkataan",2,2,"dua",c=>`Kau mula gabung dua perkataan tahun ni — 'nak susu', 'nak pergi' — sambil tarik tangan ${c.parent}. Orang rumah faham maksud kau sebelum ayat habis.`,"ms-dua"),
+EB("awal2-dua-apa-tu",2,2,"dua",c=>`'Apa tu?' jadi ayat kegemaran kau tahun ni. Kau tunjuk kipas, tunjuk cicak, tunjuk kereta lalu — semua benda kau tanya, ${c.parent} jawab satu-satu.`,"ms-dua"),
+EB("awal2-tandas-pot",2,2,"tandas",c=>`Bekas tandas kecil warna terang diletak tepi bilik air untuk kau. Kau duduk atas dia dengan baju penuh sambil baca buku bergambar, ${c.parent} tepuk tangan bila kau cuba.`,"ms-tandas"),
+EB("awal2-tandas-ikut",2,2,"tandas",c=>`Kau mula ikut ${c.parent} ke tandas dan duduk atas bekas kecil kau sendiri. Kadang-kadang menjadi, kadang-kadang kau bangun dan lari main balik.`,"ms-tandas"),
+EB("awal2-gigi-penuh",2,2,"gigi",c=>`Gigi susu kau hampir penuh tahun ni — senyum kau nampak gigi atas bawah bila gelak. ${c.parent} gosok gigi kau dengan berus kecil, kau gigit berus tu.`,"ms-gigipenuh"),
+EB("awal2-tendang-bola",2,2,"bola",c=>`Bola kecil di halaman kau tendang ke arah ${c.parent} dan kejar bola tu sama laju. Tendangan kedua kena pasu bunga, korang dua-dua terkejut lepas tu gelak.`,"lepas-langkah"),
+EB("awal2-selipar-parent",2,2,"selipar",c=>`Selipar ${c.parent} kau sarung dan jalan keliling rumah bunyi seret-seret. Selipar tu tercabut di dapur, kau pakai balik dan sambung jalan.`,"lepas-langkah"),
+EB("awal2-sebut-gambar",2,2,"gambar",c=>`Buku bergambar atas riba ${c.parent}, kau tunjuk gambar kucing dan sebut nama dia. Gambar ayam pun kau kata kucing, dia betulkan sambil gelak.`,"ada-perkataan"),
+EB("awal2-sibling-ikut",2,2,"sibling",c=>`${c.sibling} lari keliling halaman dan kau ikut dari belakang separuh jalan, lepas tu duduk atas rumput penat. ${c.sibling} patah balik dan duduk sebelah kau.`,"sibling,lepas-langkah"),
+EB("awal2-sibling-besar",2,2,"sibling",c=>`${c.sibling} yang dah besar tolong pakaikan kasut kau pagi ni. Kau hulur kaki sebelah lagi sebelum dia minta, macam dah hafal rutin tu.`,"sibling-besar"),
+EB("awal2-datuk-care",2,2,"datuk",c=>`Siang dengan ${c.datuk}, kau ikut dia siram pokok dan pegang gayung kecil sendiri. Petang ${c.parent} ambil kau, baju kau basah sikit dan kau cerita dengan bunyi dan tunjuk-tunjuk.`,"datuk-care"),
+EB("awal2-pengasuh-kawan",2,2,"pengasuh",c=>`Di rumah ${c.penjaga} ada budak lain sebaya kau main blok sebelah-sebelah. Korang main sendiri-sendiri dulu, lepas tu berebut blok merah yang sama.`,"pengasuh"),
+EB("awal2-taska-lagu",2,2,"taska",c=>`Di taska kau ikut tepuk tangan masa lagu pagi walaupun rentak kau lambat sikit. Balik rumah kau tepuk tangan sendiri depan ${c.parent} minta dia nyanyi.`,"taska"),
+EB("awal2-syif-sarapan",2,2,"syif",c=>`${c.syifParent} balik kerja syif dan suap kau sarapan sebelum dia tidur. Kau duduk atas riba dia makan roti, dia menguap sambil lap mulut kau.`,"syif"),
+EB("awal2-kampung-tanah",2,2,"kampung",c=>`Di halaman kampung kau korek tanah dengan sudu plastik dan jumpa cacing. Kau jerit tunjuk pada ${c.parent}, dia kata letak balik cacing tu elok-elok.`,"kampung"),
+EB("awal2-taman-gelongsor",2,2,"taman",c=>`Gelongsor kecil di taman perumahan kau naik tangga dia berpaut kuat-kuat. ${c.parent} sambut di bawah, kau terus pusing nak naik lagi.`,"taman"),
+EB("awal2-bandar-lif",2,2,"bandar",c=>`Dalam lif kau tekan butang yang ${c.parent} tunjuk dan dengar bunyi 'ting' masa pintu buka. Keluar lif kau lambai pada orang yang masuk.`,"bandar"),
+EB("awal2-b40-kotak",2,2,"kotak",c=>`Kotak kadbod besar jadi rumah mainan kau minggu ni — kau masuk dalam dia bawa bantal kecil. ${c.parent} ketuk kotak tu tanya siapa dalam, kau gelak dari dalam.`,"b40"),
+EB("awal2-t20-kolam-bola",2,2,"kolam-bola",c=>`Hujung minggu ${c.parent} bawa kau main kolam bola warna-warni. Kau tenggelam separuh badan dalam bola dan baling bola keluar satu-satu pada ${c.parent}.`,"t20"),
+EB("awal2-aktif-panjat",2,2,"aktif",c=>`Kerusi, sofa, tangga — semua benda kau nak panjat tahun ni. ${c.parent} alih barang atas meja tinggi-tinggi dan ikut kau dari belakang keliling rumah.`,"aktif"),
+/* ---- umur 3: teras ---- */
+EB("awal3-kenapa",3,3,"kenapa",c=>`'Kenapa' keluar dari mulut kau untuk semua benda tahun ni — kenapa hujan, kenapa kucing tidur, kenapa ${c.parent} pakai kasut. Dia jawab satu, kau tanya lagi.`),
+EB("awal3-lukis-bulatan",3,3,"lukis",c=>`Kau lukis bulatan besar atas kertas dan kata itu ${c.parent}. Ada dua titik mata dan garisan senyum, ${c.parent} tampal lukisan tu di peti sejuk.`),
+EB("awal3-takut-blender",3,3,"blender",c=>`Bunyi blender buat kau tutup telinga dua-dua belah tangan dan lari duduk sebelah ${c.parent}. Bila bunyi berhenti kau intai dapur nak tengok benda apa yang bising tu.`),
+EB("awal3-siram-pokok",3,3,"siram",c=>`Kau tolong siram pokok tepi rumah dengan gayung kecil sampai kasut basah. ${c.parent} kata pokok dah kenyang, kau siram tanah sebelah pokok pula.`),
+EB("awal3-kawan-taman",3,3,"taman",c=>`Di taman ada budak sebaya kau main pasir sebelah-sebelah. Mula-mula korang main sendiri, lepas tu dia hulur gayung pasir dia dan korang bina timbunan sama-sama.`),
+EB("awal3-masak-masak",3,3,"masak",c=>`Periuk mainan kau isi daun dan batu kecil, kacau dengan sudu kayu. Lepas tu kau hidang pada ${c.parent} dan tunggu dia pura-pura makan sampai habis.`),
+EB("awal3-baju-butang",3,3,"baju",c=>`Baju kau pakai sendiri pagi ni dan butang dia senget semua. ${c.parent} betulkan butang terakhir je, yang lain dia biar sebab kau kata kau buat sendiri.`),
+EB("awal3-kira-blok",3,3,"kira",c=>`Blok kau susun tinggi-tinggi sambil kira satu, dua, tiga dengan suara kuat. Menara roboh masa kiraan tujuh, kau mula kira semula dari satu.`),
+EB("awal3-lipat-tuala",3,3,"lipat",c=>`Tuala kecil kau lipat jadi segi empat senget dan letak atas timbunan kain ${c.parent}. Dia kata terima kasih, kau ambil tuala lain nak lipat lagi.`),
+EB("awal3-lopak-hujan",3,3,"hujan",c=>`Lepas hujan ada lopak air depan rumah dan kau pijak lopak tu dengan kasut getah. Air percik ke seluar, ${c.parent} jerit dari pintu suruh masuk mandi.`),
+EB("awal3-lagu-separuh",3,3,"lagu",c=>`Lagu pendek kau hafal separuh dan nyanyi bahagian yang kau ingat kuat-kuat. Bahagian yang lupa kau ganti dengan bunyi sendiri, ${c.parent} sambung lirik dia.`),
+EB("awal3-gunting-jalur",3,3,"gunting",c=>`Gunting tumpul dalam tangan kau, kertas surat khabar lama kau potong jadi jalur-jalur kecil. ${c.parent} duduk sebelah pegang kertas, jalur tu bersepah atas tikar.`),
+EB("awal3-basuh-tangan",3,3,"basuh",c=>`Sabun di sinki kau pam banyak-banyak sampai buih penuh dua-dua belah tangan. Kau basuh tangan lama-lama sebab seronok main buih, ${c.parent} kena panggil makan dua kali.`),
+EB("awal3-kacang-kapas",3,3,"kacang",c=>`Kacang hijau atas kapas basah dalam cawan plastik kau tengok tiap pagi. Bila akar putih keluar, kau panggil ${c.parent} tengok macam berita besar.`),
+EB("awal3-sorok-kira",3,3,"sorok",c=>`Main sorok-sorok kau yang kira — satu, dua, tiga, terus buka mata cari ${c.parent}. Dia sorok belakang pintu dengan kaki nampak, kau jumpa dia cepat sangat.`),
+EB("awal3-beg-pasar",3,3,"pasar",c=>`Di pasar kau bawa beg plastik paling ringan dan jalan pegang tangan ${c.parent}. Beg tu kau hayun-hayun sampai sayur dalam dia bergoyang.`),
+EB("awal3-tendang-bola",3,3,"bola",c=>`Bola di halaman kau tendang pada ${c.parent} dan dia tendang balik perlahan-lahan. Sekali bola masuk longkang kering, korang dua-dua tengok bola tu lama.`),
+EB("awal3-patung-tidur",3,3,"patung",c=>`Anak patung kau baringkan atas bantal kecil dan selimutkan sampai ke dagu. Kau tepuk patung tu perlahan-lahan dan bisik suruh tidur.`),
+EB("awal3-susun-kasut",3,3,"kasut",c=>`Kasut tepi pintu kau susun berpasang-pasang ikut saiz. Kasut ${c.parent} paling besar di hujung, kasut kau paling kecil di depan sekali.`),
+EB("awal3-makan-garpu",3,3,"makan",c=>`Mi dalam pinggan kau cucuk dengan garpu dan angkat tinggi-tinggi sebelum masuk mulut. Mi terjuntai separuh, ${c.parent} tolong gulungkan mi tu atas garpu.`),
+EB("awal3-basikal-tiga",3,3,"basikal",c=>`Basikal tiga roda kau kayuh keliling halaman dengan loceng bunyi tiap selekoh. ${c.parent} jalan sebelah, kau kayuh laju sikit bila dia kata perlahan.`,"ms-basikal3"),
+EB("awal3-basikal-tiga-taman",3,3,"basikal",c=>`Basikal tiga roda pertama kau kayuh di laluan taman, kaki tekan pedal separuh pusingan dulu baru dapat rentak. ${c.parent} tolak belakang sikit masa mula.`,"ms-basikal3"),
+EB("awal3-ayat-pendek",3,3,"ayat",c=>`Ayat pendek tiga empat perkataan mula keluar tahun ni masa kau cerita pasal kucing tepi pagar. ${c.parent} dengar sampai habis dan tanya lagi, kau sambung cerita.`,"ms-ayat"),
+EB("awal3-dua-akhirnya",3,3,"dua",c=>`Kau mula gabung dua perkataan tahun ni — 'nak air', 'pergi taman' — sambil tarik tangan ${c.parent} ke arah pintu. Orang rumah senyum dengar ayat pendek kau.`,"ms-dua"),
+EB("awal3-tandas-akhirnya",3,3,"tandas",c=>`Kau mula guna tandas sendiri tahun ni dengan bekas kecil atas mangkuk tandas. Lepas siap kau panggil ${c.parent} kuat-kuat suruh tengok, bangga betul.`,"ms-tandas"),
+EB("awal3-gigi-penuh",3,3,"gigi",c=>`Gigi susu kau dah hampir penuh dan senyum kau nampak semua gigi bila gelak. Berus gigi kecil kau pegang sendiri, ${c.parent} gosokkan sekali lagi lepas tu.`,"ms-gigipenuh"),
+EB("awal3-sibling-lukis",3,3,"sibling",c=>`${c.sibling} lukis gambar dan kau conteng di bucu kertas dia. ${c.sibling} bagi kau kertas sendiri, lepas tu korang lukis sebelah-sebelah atas lantai.`,"sibling"),
+EB("awal3-sibling-dekat-main",3,3,"sibling",c=>`Kau dan ${c.sibling} main masak-masak sama-sama — dia jadi tukang masak, kau jadi orang yang makan. Bila giliran tukar, kau hidang daun dalam pinggan mainan.`,"sibling-dekat"),
+EB("awal3-tunggal-khemah",3,3,"tunggal",c=>`Selimut kau rentang atas dua kerusi jadi khemah dalam ruang tamu. ${c.parent} masuk khemah tu bawa biskut, korang makan dalam khemah sampai panas.`,"tunggal"),
+EB("awal3-tadika-awal",3,3,"tadika",c=>`Di tadika kau duduk atas tikar dengar cikgu cerita buku bergambar. Balik rumah kau cerita semula gambar yang kau ingat pada ${c.parent} masa makan.`,"tadika"),
+EB("awal3-belum-tadika-rumah",3,3,"rumah",c=>`Pagi-pagi kau ikut ${c.penjaga} buat kerja rumah — pegang penyapu kecil, lap meja rendah. Lepas tu kau main blok atas tikar sampai masa makan tengah hari.`,"belum-tadika"),
+EB("awal3-datuk-care",3,3,"datuk",c=>`Siang di rumah ${c.datuk}, kau ikut dia bagi makan ayam tepi rumah dan tabur beras sikit-sikit. Ayam datang dekat, kau pegang baju ${c.datuk}.`,"datuk-care"),
+EB("awal3-pengasuh-buku",3,3,"pengasuh",c=>`Di rumah ${c.penjaga} kau pilih buku bergambar yang sama tiap petang sebelum ${c.parent} ambil. Kau dah hafal muka surat mana ada gambar kucing.`,"pengasuh"),
+EB("awal3-syif-tunggu",3,3,"syif",c=>`${c.syifParent} kerja syif malam ni dan kau tunggu dia balik sambil peluk bantal kecil. Pagi dia masuk pintu, kau lari peluk kaki dia dulu sebelum sarapan.`,"syif"),
+EB("awal3-pejabat-balik",3,3,"pejabat",c=>`Petang ${c.pejabatParent} balik kerja dan kau dengar bunyi kunci pintu dari ruang tamu. Kau lari ke pintu bawa lukisan yang kau buat siang tadi.`,"pejabat"),
+EB("awal3-kampung-ayam",3,3,"kampung",c=>`Ayam kampung masuk halaman dan kau kejar dia keliling pokok pisang. Ayam menang, kau balik pada ${c.parent} dengan selipar sebelah tertinggal dekat longkang.`,"kampung"),
+EB("awal3-pantai-timur-keropok",3,3,"keropok",c=>`${c.parent} goreng keropok lekor petang ni dan kau tiup keropok panas dalam piring kecil. Sos dia pedas sikit, kau minum air lepas tiap gigitan.`,"pantai-timur"),
+EB("awal3-sabah-tamu",3,3,"tamu",c=>`Kau ikut ${c.parent} pergi tamu pagi ni, pegang tangan dia kuat-kuat. Bau buah-buahan dan bunyi orang tawar-menawar penuh satu kawasan.`,"sabah"),
+EB("awal3-sarawak-jeti",3,3,"jeti",c=>`Perahu kecil lalu depan jeti dan kau lambai pada orang dalam perahu tu. ${c.parent} pegang tangan kau dan pesan jangan dekat sangat dengan tepi.`,"sarawak"),
+EB("awal3-pemalu-taman",3,3,"pemalu",c=>`Di taman kau main pasir dekat-dekat ${c.parent} dulu, tengok budak lain dari jauh. Lepas lama sikit baru kau hulur gayung pasir kau pada budak sebelah.`,"pemalu"),
+EB("awal3-minat-bola",3,3,"bola",c=>`Bola kecil kau bawa ke mana-mana dalam rumah dan tendang perlahan-lahan ikut laluan ke dapur. ${c.parent} kena elak bola tu masa bawa pinggan.`,"minat:bola sepak"),
+EB("awal3-minat-muzik",3,3,"lagu",c=>`Tin kosong kau ketuk ikut lagu dari radio, lepas tu berhenti bila lagu habis. ${c.parent} nyanyi lagu lain, kau ketuk tin ikut rentak baharu.`,"minat:muzik"),
+EB("awal3-minat-buku",3,3,"buku",c=>`Buku bergambar kegemaran kau dah koyak sikit di bucu sebab asyik dibuka. ${c.parent} tampal dengan pita pelekat dan kau baca buku yang sama malam ni juga.`,"minat:membaca"),
+/* ---- umur 4: teras ---- */
+EB("awal4-lagu-kuat",4,4,"lagu",c=>`Lagu yang kau hafal kau nyanyi kuat-kuat dalam bilik air, dalam kereta, masa makan. ${c.parent} pun dah hafal lirik dia sebab dengar berkali-kali.`),
+EB("awal4-gunting-garisan",4,4,"gunting",c=>`Kau gunting kertas ikut garisan yang ${c.parent} lukis — garisan dia senget, guntingan kau lagi senget. Hasil dia kau tampal atas kertas lain jadi gambar.`),
+EB("awal4-masak-masak",4,4,"masak",c=>`Main masak-masak tahun ni ada menu sekali — kau sebut lauk satu-satu masa hidang pinggan mainan pada ${c.parent}. Dia order lagi, kau masak lagi.`),
+EB("awal4-baju-terbalik",4,4,"baju",c=>`Baju kau pakai sendiri pagi ni terbalik depan belakang. ${c.parent} perasan masa nak keluar rumah, kau pusing baju tu sendiri tanpa buka.`),
+EB("awal4-warna-blok",4,4,"blok",c=>`Blok kau susun ikut warna — merah satu baris, biru satu baris. Bila ${c.parent} letak blok kuning dalam baris merah, kau alihkan balik sambil geleng kepala.`),
+EB("awal4-basuh-sayur",4,4,"sayur",c=>`Sayur dalam besen kau tolong basuh di sinki rendah, daun dia kau ramas perlahan-lahan. Air percik ke baju, ${c.parent} bagi kau kain lap kecil.`),
+EB("awal4-main-pasir",4,4,"pasir",c=>`Pasir tepi rumah kau korek jadi lubang dan isi air sikit-sikit. Bila air hilang masuk pasir, kau isi lagi dan tengok dia hilang lagi.`),
+EB("awal4-kira-tangga",4,4,"tangga",c=>`Naik tangga kau kira anak tangga kuat-kuat satu-satu. Sampai atas kau kata jumlah dia, lepas tu turun dan kira semula dari bawah.`),
+EB("awal4-lukis-orang",4,4,"lukis",c=>`Orang lidi lukisan kau sekarang ada rambut panjang dan kasut besar. Kau lukis ${c.parent} sebelah orang tu, lagi tinggi daripada rumah dalam gambar.`),
+EB("awal4-gelongsor",4,4,"gelongsor",c=>`Gelongsor di taman kau naik sendiri dan meluncur tanpa tunggu ${c.parent} sambut. Sampai bawah kau terus lari naik tangga gelongsor lagi.`),
+EB("awal4-jalan-kedai",4,4,"kedai",c=>`Jalan ke kedai runcit dekat rumah kau dah hafal — selekoh mana, pokok mana. Kau jalan depan sikit tunjuk arah pada ${c.parent} macam pemandu pelancong kecil.`),
+EB("awal4-kemas-mainan",4,4,"kemas",c=>`Mainan kau kemas ikut bekas — kereta satu bekas, blok satu bekas. Bila ${c.parent} masukkan blok dalam bekas kereta, kau keluarkan dan betulkan.`),
+EB("awal4-khemah-selimut",4,4,"khemah",c=>`Khemah selimut bawah meja makan jadi rumah kau petang ni. Kau bawa bantal dan buku bergambar masuk, ${c.parent} ketuk meja tanya boleh masuk tak.`),
+EB("awal4-ketuk-tin",4,4,"lagu",c=>`Tin biskut kosong jadi gendang kau masa ${c.parent} nyanyi lagu lama di dapur. Rentak kau lari sikit, dia ikut rentak kau pula.`),
+EB("awal4-kasut-tertukar",4,4,"kasut",c=>`Kasut kau pakai sendiri dan kiri kanan tertukar lagi. Kali ni kau perasan sendiri sebab jalan rasa pelik, kau duduk dan tukar balik.`),
+EB("awal4-susun-kasut",4,4,"kasut",c=>`Kasut satu rumah kau susun tepi pintu ikut saiz dari besar ke kecil. Kasut kau paling hujung, kau tepuk kasut tu macam dia menang.`),
+EB("awal4-lap-meja",4,4,"lap",c=>`Lepas makan kau lap meja dengan kain kecil ikut bulatan. Ada bahagian yang kau lap tiga kali, ada yang ${c.parent} kena lap semula senyap-senyap.`),
+EB("awal4-sorok-kira",4,4,"sorok",c=>`Main sorok-sorok kau kira sampai sepuluh dengan mata tutup rapat-rapat. Bila buka mata, ${c.parent} sorok belakang langsir yang bergoyang-goyang.`),
+EB("awal4-buat-air",4,4,"air",c=>`Air sirap dalam jug kecil kau tuang sendiri ke cawan plastik. Tumpah sikit atas meja, kau lap sendiri sebelum ${c.parent} nampak.`),
+EB("awal4-tanam-kacang",4,4,"kacang",c=>`Pokok kacang dalam cawan plastik dah tinggi sejengkal dan kau ukur dengan jari tiap pagi. Kau laporkan pada ${c.parent} macam berita penting.`),
+EB("awal4-basikal-roda",4,4,"basikal",c=>`Basikal roda bantu kau kayuh keliling halaman, loceng bunyi tiap kali lalu depan ${c.parent}. Roda bantu dia bunyi atas simen, kau kayuh lagi laju.`,"ms-basikalroda"),
+EB("awal4-basikal-roda-taman",4,4,"basikal",c=>`Di laluan taman kau kayuh basikal roda bantu sampai hujung dan pusing balik sendiri. ${c.parent} jalan sebelah, kau kata tak payah pegang.`,"ms-basikalroda"),
+EB("awal4-cerita-rekaan",4,4,"cerita",c=>`Cerita rekaan kau panjang tahun ni — ada kucing yang naik bas pergi pasar. ${c.parent} dengar sampai habis dan tanya kucing tu beli apa, kau sambung lagi.`,"ada-ayat"),
+EB("awal4-ayat-cerita-tadika",4,4,"ayat",c=>`Ayat kau makin lengkap tahun ni, kau boleh cerita semula benda yang berlaku masa main dengan budak-budak lain. ${c.parent} tanya lepas tu apa jadi, kau jawab ikut urutan.`,"ms-ayat"),
+EB("awal4-huruf-pertama",4,4,"huruf",c=>`Huruf pertama nama kau, kau kenal di mana-mana — atas papan tanda, atas kotak, atas buku. Kau tunjuk huruf tu pada ${c.parent} tiap kali nampak.`,"ms-huruf"),
+EB("awal4-tandas-sendiri",4,4,"tandas",c=>`Kau mula pergi tandas sendiri dan basuh tangan dengan sabun lepas tu. ${c.parent} dengar bunyi paip dari luar dan kata bagus, kau keluar dengan tangan basah tunjuk dia.`,"ms-tandas"),
+EB("awal4-basikal-tiga-akhirnya",4,4,"basikal",c=>`Basikal tiga roda kau kayuh sendiri tahun ni keliling halaman tanpa ditolak. Kaki kau tekan pedal kuat-kuat masa naik tempat simen yang tinggi sikit.`,"ms-basikal3"),
+EB("awal4-sibling-ajar",4,4,"sibling",c=>`${c.sibling} ajar kau lipat kapal kertas atas lantai. Kapal kau senget sebelah, korang tiup kapal tu atas tikar tengok siapa punya pergi jauh.`,"sibling"),
+EB("awal4-sibling-dekat-gaduh",4,4,"sibling",c=>`Kau dan ${c.sibling} berebut krayon merah yang sama sampai ${c.parent} bagi kertas besar kongsi dua. Lepas tu korang lukis rumah sama-sama, pintu dia warna merah.`,"sibling-dekat"),
+EB("awal4-tunggal-patung",4,4,"tunggal",c=>`Anak patung dan kereta mainan kau bagi nama satu-satu dan susun atas tikar. ${c.parent} duduk sebelah jadi penonton, kau cerita siapa yang duduk di mana.`,"tunggal"),
+EB("awal4-tadika-beratur",4,4,"tadika",c=>`Di tadika kau belajar beratur dan kongsi krayon dengan budak sebelah. Balik rumah kau ajar ${c.parent} lagu yang cikgu ajar, siap dengan gaya tangan.`,"tadika"),
+EB("awal4-tadika-bekas-air",4,4,"tadika",c=>`Bekas air kau tertinggal di tadika dan cikgu simpan dalam bakul barang hilang. Esoknya kau lari ambil bekas tu macam jumpa harta karun.`,"tadika"),
+EB("awal4-belum-tadika-rumah",4,4,"rumah",c=>`Pagi kau ikut ${c.penjaga} ke pasar dan tolong pegang beg paling ringan. Balik rumah kau susun barang dapur atas meja rendah ikut cara kau.`,"belum-tadika"),
+EB("awal4-datuk-care",4,4,"datuk",c=>`Siang dengan ${c.datuk}, kau tolong dia kutip daun kering di halaman masuk bakul kecil. Lepas tu dia bagi kau kuih dan korang duduk di beranda.`,"datuk-care"),
+EB("awal4-pengasuh-main",4,4,"pengasuh",c=>`Di rumah ${c.penjaga} kau main blok dengan budak-budak lain dan bina menara sama tinggi dengan kerusi. Petang ${c.parent} ambil, kau cerita menara tu dengan tangan tunjuk tinggi mana.`,"pengasuh"),
+EB("awal4-syif-sarapan",4,4,"syif",c=>`${c.syifParent} balik kerja syif pagi dan makan sarapan semeja dengan kau sebelum dia tidur. Kau cerita pasal lukisan semalam, dia dengar sambil menguap.`,"syif"),
+EB("awal4-kampung-pokok",4,4,"kampung",c=>`Pokok mangga tepi rumah kampung kau tengok buah dia dari bawah sambil pegang tangan ${c.parent}. Buah yang jatuh kau kutip dan bawa masuk dapur dua-dua belah tangan.`,"kampung"),
+EB("awal4-taman-basikal",4,4,"taman",c=>`Laluan taman perumahan jadi tempat kau berlari kejar rama-rama petang-petang. ${c.parent} duduk bangku tengok, kau lambai tiap kali lalu depan dia.`,"taman"),
+EB("awal4-bandar-kereta-api",4,4,"bandar",c=>`Kau naik kereta api dengan ${c.parent} dan duduk tepi tingkap sepanjang jalan. Pokok dan rumah lalu laju-laju, kau lambai pada orang di stesen kecil.`,"bandar"),
+EB("awal4-b40-baju-jahit",4,4,"baju",c=>`Baju baharu tahun ni ${c.parent} jahitkan sendiri dari kain yang dia pilih lama di kedai. Kau cuba baju tu depan cermin dan pusing-pusing sampai pening.`,"b40"),
+EB("awal4-t20-taman-main",4,4,"taman-main",c=>`Hujung minggu ${c.parent} bawa kau pergi taman permainan dalam pusat beli-belah. Kau naik gelongsor yang sama sepuluh kali dan tak nak balik sampai perut bunyi.`,"t20"),
+EB("awal4-pemalu-cikgu",4,4,"pemalu",c=>`Bila orang dewasa tegur kau di kedai, kau sorok belakang ${c.parent} dulu. Lepas orang tu pergi, kau bisik pada ${c.parent} apa yang kau nak cakap tadi.`,"pemalu"),
+EB("awal4-minat-seni",4,4,"lukis",c=>`Buku conteng kau penuh gambar rumah dan orang lidi tahun ni. Satu lukisan kau ${c.parent} tampal di dinding dapur, kau tunjuk lukisan tu pada sesiapa yang datang rumah.`,"minat:seni"),
+EB("awal4-minat-memasak",4,4,"masak",c=>`Kau tolong ${c.parent} gaul adunan biskut dan tabur coklat atas dia. Bila biskut siap, kau bagi ${c.parent} rasa yang pertama dan tunggu dia kata sedap.`,"minat:memasak"),
+EB("awal4-kucing-pagar",4,4,"kucing",c=>`Kucing oren dekat pagar rumah sekarang kenal bunyi langkah kau. Dia datang gesel kaki, kau bagi dia sisa ikan dalam piring kecil khas untuk dia.`,"kucing"),
+/* ---- umur 5: teras ---- */
+EB("awal5-buku-ingatan",5,5,"buku",c=>`Buku bergambar kegemaran kau, kau baca ikut ingatan sambil tunjuk gambar satu-satu. Ada ayat yang kau tukar sendiri, ${c.parent} dengar je tak betulkan.`),
+EB("awal5-lipat-baju",5,5,"lipat",c=>`Baju kecil kau lipat sendiri dan susun dalam bakul ikut warna. Lipatan dia tebal sebelah, ${c.parent} kata tak apa, yang penting kau buat sendiri.`),
+EB("awal5-kolam-cetek",5,5,"kolam",c=>`${c.parent} bawa kau mandi kolam cetek dan kau berani jalan dalam air pegang tepi kolam. Bila air percik ke muka, kau gelak dan percik balik.`),
+EB("awal5-kira-tangga",5,5,"tangga",c=>`Naik tangga kau kira anak tangga dua-dua sekali sekala dan tersilap di tengah. Kau turun balik kira semula dari bawah sampai betul.`),
+EB("awal5-kira-sudu",5,5,"kira",c=>`Sudu atas meja makan kau kira dan susun untuk semua orang rumah. Satu sudu lebih, kau letak sudu tu untuk anak patung kau sekali.`),
+EB("awal5-lukis-rumah",5,5,"lukis",c=>`Rumah lukisan kau sekarang ada pintu, tingkap dan matahari di bucu kertas. Kau lukis ${c.parent} depan rumah tu pegang tangan kau.`),
+EB("awal5-nombor-rumah",5,5,"rumah",c=>`Nombor rumah kau dah hafal dan sebut kuat-kuat masa sampai depan pagar. Kau tunjuk nombor tu pada ${c.parent} macam dia tak pernah nampak.`),
+EB("awal5-siram-cabut",5,5,"siram",c=>`Pokok tepi rumah kau siram dan cabut rumput kecil keliling dia. Tangan kau kotor tanah, ${c.parent} bagi kau basuh tangan di paip luar.`),
+EB("awal5-sandwich",5,5,"sandwich",c=>`Sandwich kau buat sendiri — jem sapu tebal sampai meleleh tepi roti. Kau makan separuh, separuh lagi kau bagi ${c.parent} rasa.`),
+EB("awal5-gunting-majalah",5,5,"gunting",c=>`Gambar dalam majalah lama kau gunting dan tampal dalam buku kosong jadi buku gambar kau sendiri. Gam melekat di jari, muka surat melekat sesama sendiri.`),
+EB("awal5-cerita-suara",5,5,"cerita",c=>`Cerita buku bergambar kau ulang dengan suara lain-lain untuk tiap watak. ${c.parent} gelak dengar suara garau kau untuk watak pakcik dalam buku tu.`,"ada-ayat"),
+EB("awal5-susun-kasut-saiz",5,5,"kasut",c=>`Kasut satu keluarga kau susun ikut saiz tepi pintu dan kira berapa pasang semua. Kasut kau kau letak paling depan sebab itu kasut paling penting.`),
+EB("awal5-beg-pasar",5,5,"pasar",c=>`Di pasar kau bawa beg sayur yang ringan dan jalan sebelah ${c.parent} tanpa pegang tangan. Bila orang ramai, kau pegang baju dia semula.`),
+EB("awal5-lompat-kapur",5,5,"lompat",c=>`Petak lompat kau lukis dengan kapur atas simen depan rumah. Kau lompat petak satu-satu, batu penanda kau baling masuk petak yang salah dua kali.`),
+EB("awal5-lagu-penuh",5,5,"lagu",c=>`Lagu pendek kau hafal penuh tahun ni dan nyanyi depan ${c.parent} dari mula sampai habis. Dia tepuk tangan, kau tunduk macam penyanyi atas pentas.`),
+EB("awal5-kemas-beg",5,5,"beg",c=>`Beg kecil kau kemas sendiri malam ni — bekas air, tuala kecil, baju tukar. Kau zip beg tu dan letak tepi pintu siap-siap untuk esok.`),
+EB("awal5-basuh-pinggan",5,5,"pinggan",c=>`Pinggan plastik kau basuh sendiri di sinki rendah dengan span penuh buih. ${c.parent} bilaskan sekali lagi senyap-senyap lepas kau pergi main.`),
+EB("awal5-main-batu",5,5,"batu",c=>`Batu kecil lima biji kau main lambung dan sambut atas tikar. Batu selalu jatuh, kau kutip dan cuba lagi sampai dapat sambut dua biji sekali.`),
+EB("awal5-huruf-nama",5,5,"huruf",c=>`Kau kenal huruf-huruf nama kau tahun ni dan cari huruf tu atas papan tanda masa ikut ${c.parent} keluar. Jumpa satu huruf, kau tunjuk dan sebut kuat-kuat.`,"ms-huruf"),
+EB("awal5-huruf-buku",5,5,"huruf",c=>`Dalam buku bergambar kau tunjuk huruf yang kau kenal satu-satu. ${c.parent} sebut bunyi huruf tu, kau ikut bunyi dia sambil angguk.`,"ms-huruf"),
+EB("awal5-tulis-nama",5,5,"tulis",c=>`Nama sendiri kau cuba tulis atas kertas tahun ni — ada huruf yang terbalik, ada yang besar sangat. ${c.parent} simpan kertas tu dalam laci dapur.`,"ms-tulis"),
+EB("awal5-tulis-nama-buku",5,5,"tulis",c=>`Nama kau, kau tulis di muka depan buku conteng dengan pensel warna. Huruf terakhir senget ke bawah, kau kata itu gaya kau.`,"ms-tulis"),
+EB("awal5-tali-kasut",5,5,"tali",c=>`Tali kasut kau belajar ikat sendiri tahun ni — simpul pertama menjadi, simpul kedua longgar. Kau jalan perlahan-lahan takut tali tu terbuka semula.`,"ms-tali"),
+EB("awal5-basikal-roda",5,5,"basikal",c=>`Basikal roda bantu kau kayuh laju sikit tahun ni keliling halaman. ${c.parent} kata perlahan masa selekoh, kau bunyikan loceng jawab dia.`,"ms-basikalroda"),
+EB("awal5-ayat-cerita-panjang",5,5,"ayat",c=>`Ayat penuh kau cerita pasal benda yang berlaku siang tadi masa makan malam. ${c.parent} tanya soalan tengah cerita, kau jawab lepas tu sambung cerita dari tempat kau berhenti.`,"ms-ayat"),
+EB("awal5-sibling-ajar-lukis",5,5,"sibling",c=>`${c.sibling} ajar kau lukis kereta dengan roda bulat betul-betul. Kereta kau roda dia besar sebelah, korang gelak tengok kereta tu macam nak tumbang.`,"sibling"),
+EB("awal5-sibling-dekat-sorok",5,5,"sibling",c=>`Main sorok-sorok dengan ${c.sibling} dalam rumah, kau sorok dalam almari baju. ${c.sibling} buka pintu almari, korang dua-dua terkejut lepas tu gelak.`,"sibling-dekat"),
+EB("awal5-tunggal-kedai-main",5,5,"tunggal",c=>`Kedai mainan kau buka atas tikar — blok jadi barang, daun jadi duit mainan. ${c.parent} jadi pelanggan pertama dan beli blok merah dengan daun paling besar.`,"tunggal"),
+EB("awal5-tadika-lagu",5,5,"tadika",c=>`Di tadika kau hafal lagu baharu dan nyanyi lagu tu dalam kereta balik rumah. ${c.parent} pun dah hafal sebab dengar berkali-kali.`,"tadika"),
+EB("awal5-tadika-kerusi",5,5,"tadika",c=>`Di tadika kau tolong cikgu susun kerusi lepas makan dan lap meja sendiri. Balik rumah kau cerita kau dapat bintang pelekat atas tangan.`,"tadika"),
+EB("awal5-belum-tadika-pasar",5,5,"pasar",c=>`Pagi kau ikut ${c.penjaga} pergi pasar dan pilih kuih sendiri di gerai. Kuih tu kau pegang dua-dua belah tangan sepanjang jalan balik.`,"belum-tadika"),
+EB("awal5-datuk-care",5,5,"datuk",c=>`Siang dengan ${c.datuk}, kau tolong dia kutip buah yang jatuh di halaman masuk bakul. Lepas tu korang duduk di beranda makan buah yang paling masak.`,"datuk-care"),
+EB("awal5-pengasuh-lukis",5,5,"pengasuh",c=>`Di rumah ${c.penjaga} lukisan kau tampal di dinding dapur sebelah lukisan budak lain. Petang ${c.parent} ambil, kau tarik tangan dia pergi tengok lukisan kau dulu.`,"pengasuh"),
+EB("awal5-syif-cerita",5,5,"syif",c=>`${c.syifParent} balik kerja syif dan kau cerita semua benda yang berlaku siang tadi sebelum dia sempat duduk. Dia dengar sambil buka kasut, angguk-angguk mengantuk.`,"syif"),
+EB("awal5-pejabat-lukisan",5,5,"pejabat",c=>`${c.pejabatParent} balik kerja petang dan lukisan baharu kau dah tunggu atas meja makan. Dia tengok lukisan tu lama-lama dan tanya siapa orang dalam gambar.`,"pejabat"),
+EB("awal5-kampung-sungai",5,5,"kampung",c=>`Di kampung kau ikut ${c.parent} tengok sungai dari jambatan kecil. Daun kau baling dalam air dan tengok daun tu hanyut sampai hilang bawah jambatan.`,"kampung"),
+EB("awal5-pantai-pasir",5,5,"pantai",c=>`Di pantai kau bina istana pasir dengan parit keliling. Ombak kecil datang runtuhkan satu menara, kau bina menara lain lebih jauh dari air.`,"pantai"),
+EB("awal5-pantai-timur-wau",5,5,"wau",c=>`Di padang dekat rumah orang main wau besar yang bunyinya berdengung di langit. Kau dongak lama-lama tengok wau tu sampai leher lenguh, ${c.parent} pegang bahu kau.`,"pantai-timur"),
+EB("awal5-sabah-tamu-buah",5,5,"tamu",c=>`Di tamu ${c.parent} beli buah yang kau tak kenal nama dan suruh kau rasa dulu. Muka kau berkerut masam, lepas tu kau minta lagi sebiji.`,"sabah"),
+EB("awal5-sarawak-perahu",5,5,"perahu",c=>`Kau naik perahu tambang seberang sungai dengan ${c.parent}. Air sungai luas dan perahu bergoyang sikit, kau pegang tepi perahu kuat-kuat.`,"sarawak"),
+EB("awal5-b40-baju-turun",5,5,"baju",c=>`Baju yang dah kecil sikit ${c.parent} simpan elok-elok dalam kotak untuk diberi pada orang. Kau tolong lipat baju tu dan kata baju ni dulu kegemaran kau.`,"b40"),
+EB("awal5-m40-troli",5,5,"troli",c=>`Di pasar raya kau duduk dalam troli pegang senarai barang ${c.parent}. Kau sebut barang satu-satu masa troli lalu rak, separuh senarai kau sebut salah.`,"m40"),
+EB("awal5-t20-kelas-renang",5,5,"renang",c=>`Kelas renang hujung minggu kau berani tiup buih dalam air kolam cetek. ${c.parent} tengok dari tepi kolam dan lambai tiap kali kau angkat muka.`,"t20"),
+EB("awal5-pemalu-pentas",5,5,"pemalu",c=>`Bila ${c.parent} suruh nyanyi depan tetamu, kau sorok belakang sofa dulu. Lepas tetamu borak benda lain, kau nyanyi perlahan-lahan dari belakang sofa.`,"pemalu"),
+EB("awal5-minat-sains",5,5,"kacang",c=>`Kacang hijau dalam kapas basah kau ukur dengan jari tiap pagi dan catat atas kertas dengan garisan. Pokok paling tinggi kau bagi nama sendiri.`,"minat:sains"),
+EB("awal5-minat-kereta",5,5,"kereta",c=>`Kereta mainan kau bariskan ikut warna atas lantai dan tolak satu-satu masuk garaj kotak. Bunyi enjin kau buat sendiri, lain bunyi untuk tiap kereta.`,"minat:kereta"),
+EB("awal5-minat-buku",5,5,"buku",c=>`Buku bergambar tebal kau bawa ke mana-mana dalam rumah dan buka muka surat kegemaran kau. Gambar dalam buku tu kau dah hafal susunan dia.`,"minat:membaca"),
+/* ---- umur 6: teras ---- */
+EB("awal6-tulis-kemas",6,6,"tulis",c=>`Nama sendiri kau tulis kemas sikit tahun ni atas kertas kosong. Huruf dia masih ada yang besar kecil, ${c.parent} tampal kertas tu di dinding dapur.`,"ada-tulis"),
+EB("awal6-baca-ayat",6,6,"baca",c=>`Ayat mudah dalam buku bergambar kau baca sendiri perlahan-lahan, jari ikut perkataan satu-satu. Ayat yang sangkut kau eja bunyi dia sampai dapat.`,"ada-huruf"),
+EB("awal6-tali-sendiri",6,6,"tali",c=>`Tali kasut kau ikat sendiri sebelum keluar rumah dan simpul dia kekal sampai balik. Kau tunjuk kasut tu pada ${c.parent} masa sampai pintu.`,"ada-tali"),
+EB("awal6-kira-dua",6,6,"tangga",c=>`Naik tangga kau kira dua-dua sampai atas dan sebut jumlah dia kuat-kuat. Turun tangga kau kira terbalik, tersilap di tengah dan mula semula.`),
+EB("awal6-kemas-beg",6,6,"beg",c=>`Beg kau kemas sendiri malam ni dan semak bekas air dua kali. Zip beg tu kau tutup buka tutup buka sebab nak pastikan semua ada.`),
+EB("awal6-lukis-peta",6,6,"peta",c=>`Jalan ke kedai runcit kau lukis jadi peta atas kertas — rumah, pokok besar, selekoh, kedai. ${c.parent} ikut peta kau masa jalan petang tu.`),
+EB("awal6-bancuh-air",6,6,"air",c=>`Air coklat dalam cawan kau bancuh sendiri dan kacau sampai bunyi sudu kena cawan. Tumpah sikit atas meja, kau lap sendiri dengan kain.`),
+EB("awal6-layang",6,6,"layang",c=>`Layang-layang kecil kau pegang tali dia di padang dekat rumah, ${c.parent} tolong lepaskan masa angin datang. Layang-layang naik separuh, lepas tu jatuh atas rumput.`),
+EB("awal6-lipat-almari",6,6,"lipat",c=>`Baju kau lipat dan susun dalam almari ikut jenis — baju tidur satu timbun, baju jalan satu timbun. ${c.parent} tengok almari tu dan kata kemasnya.`),
+EB("awal6-kolam-muka",6,6,"kolam",c=>`Di kolam cetek kau berani rendam muka separuh dalam air dan tiup buih. ${c.parent} kira satu dua tiga, kau angkat muka gelak-gelak.`),
+EB("awal6-tanam-pokok",6,6,"pokok",c=>`Anak pokok kecil kau tanam tepi rumah dengan ${c.parent} dan letak batu keliling batang dia. Kau siram pokok tu dengan gayung kecil tiap petang.`),
+EB("awal6-gunting-bulat",6,6,"gunting",c=>`Kertas kau gunting ikut garisan bulat yang ${c.parent} lukis. Bulatan dia senget sikit, kau tampal bulatan tu jadi matahari dalam lukisan baharu.`),
+EB("awal6-cerita-sambung",6,6,"cerita",c=>`Cerita rekaan kau bersambung dua malam — malam ni kucing dalam cerita tu naik bas lagi. ${c.parent} tanya esok kucing tu pergi mana, kau kata tunggu esok.`,"ada-ayat"),
+EB("awal6-blok-warna",6,6,"blok",c=>`Blok kau susun ikut warna jadi menara bertingkat dan kira tingkat dia. Menara roboh masa tingkat terakhir, kau susun semula ikut warna lain pula.`),
+EB("awal6-baju-butang",6,6,"baju",c=>`Butang baju kau pasang sendiri semua pagi ni tanpa senget. Kau tengok cermin dan betulkan kolar baju macam orang besar.`),
+EB("awal6-basuh-pinggan",6,6,"pinggan",c=>`Pinggan kau sendiri kau basuh dan letak atas rak pengering. Air sabun percik ke baju, ${c.parent} bagi kau tuala kecil lap tangan.`),
+EB("awal6-sorok-dua-puluh",6,6,"sorok",c=>`Main sorok-sorok kau kira sampai dua puluh dengan mata tutup rapat. Bila buka mata rumah senyap, kau cari ${c.parent} bilik demi bilik.`),
+EB("awal6-hafal-jalan",6,6,"jalan",c=>`Jalan balik rumah dari kedai kau tunjuk arah sendiri — selekoh ni, pokok tu, rumah jiran yang ada kucing. ${c.parent} ikut belakang kau je.`),
+EB("awal6-buat-sandwich",6,6,"sandwich",c=>`Sandwich untuk ${c.parent} kau buat sendiri dan potong dua segi tiga. Jem dia tebal sebelah, dia makan juga dan kata sedap.`),
+EB("awal6-kumpul-batu",6,6,"batu",c=>`Batu licin yang kau kutip tepi jalan kau susun atas tingkap bilik ikut saiz. Batu paling licin kau pegang dalam poket masa keluar rumah.`),
+EB("awal6-gigi-longgar",6,6,"gigi",c=>`Gigi depan kau mula goyang dan kau tolak dengan lidah sepanjang hari. ${c.parent} kata jangan usik, tapi lidah kau tak dengar cakap.`,"ms-gigilonggar"),
+EB("awal6-gigi-cabut",6,6,"gigi",c=>`Gigi susu pertama kau cabut masa makan roti — gigi tu tertinggal dalam roti. Kau tunjuk gigi kecil tu pada ${c.parent} dengan mulut rongak senyum lebar.`,"ms-gigilonggar"),
+EB("awal6-tulis-nama-akhirnya",6,6,"tulis",c=>`Nama sendiri kau tulis tahun ni atas buku conteng, huruf dia ada yang terbalik. ${c.parent} tulis nama kau betul-betul sebelah tulisan kau untuk kau ikut.`,"ms-tulis"),
+EB("awal6-huruf-akhirnya",6,6,"huruf",c=>`Huruf-huruf kau mula kenal tahun ni masa tengok buku bergambar dengan ${c.parent}. Huruf nama kau yang pertama kau cari tiap muka surat.`,"ms-huruf"),
+EB("awal6-tali-akhirnya",6,6,"tali",c=>`Tali kasut kau belajar ikat sendiri tahun ni, simpul dia longgar dua kali masa jalan. Kali ketiga simpul tu kekal, kau jalan hentak kaki sikit nak uji.`,"ms-tali"),
+EB("awal6-basikal-roda-akhirnya",6,6,"basikal",c=>`Basikal roda bantu kau kayuh sendiri tahun ni keliling halaman tanpa ditolak. Loceng dia bunyi tiap selekoh, ${c.parent} tengok dari beranda.`,"ms-basikalroda"),
+EB("awal6-basikal-laju",6,6,"basikal",c=>`Basikal roda bantu kau kayuh laju di laluan taman dan brek sendiri masa sampai hujung. ${c.parent} kata perlahan, kau kata kau dah pandai brek.`,"ada-basikalroda"),
+EB("awal6-sibling-ajar-lagu",6,6,"sibling",c=>`Lagu yang kau hafal kau ajar ${c.sibling} nyanyi sama-sama atas tikar. ${c.sibling} tersilap lirik, korang gelak dan mula semula dari awal.`,"sibling"),
+EB("awal6-tadika-nama",6,6,"tadika",c=>`Di tadika kau tulis nama sendiri atas hasil kerja dan tolong cikgu susun kerusi lepas makan. Orang rumah mula sebut pasal Darjah 1 tahun depan.`,"tadika"),
+EB("awal6-tadika-bintang",6,6,"tadika",c=>`Cikgu tadika tampal lukisan kau di dinding kelas tahun ni. Balik rumah kau cerita dekat ${c.parent} sampai tiga kali pasal lukisan tu.`,"tadika"),
+EB("awal6-datuk-care",6,6,"datuk",c=>`Siang dengan ${c.datuk}, kau tolong dia bagi makan ayam dan kutip telur dalam reban kecil. Telur tu kau pegang dua-dua belah tangan jalan perlahan-lahan masuk dapur.`,"datuk-care"),
+EB("awal6-syif-sarapan",6,6,"syif",c=>`${c.syifParent} balik kerja syif dan kau dah siap bancuh air untuk dia atas meja. Dia minum sambil dengar kau cerita pasal lukisan semalam.`,"syif"),
+EB("awal6-kampung-ikan-parit",6,6,"kampung",c=>`Di parit kampung kau tengok ikan kecil berenang dari atas jambatan kecil. ${c.parent} pegang tangan kau, daun yang kau baling ikut arus sampai hilang.`,"kampung"),
+EB("awal6-pantai-istana",6,6,"pantai",c=>`Istana pasir kau bina tinggi sikit tahun ni ada menara dan parit. Ombak datang, kau korek parit lagi dalam nak selamatkan istana tu.`,"pantai"),
+EB("awal6-sabah-tamu",6,6,"tamu",c=>`Di tamu kau tolong ${c.parent} pegang beg buah yang ringan dan pilih buah sendiri. Penjual bagi kau rasa sepotong, muka kau berkerut masam.`,"sabah"),
+EB("awal6-sarawak-sungai",6,6,"sungai",c=>`Di jeti sungai kau tengok perahu lalu dan lambai pada orang dalam perahu. ${c.parent} pegang bahu kau dan pesan jangan dekat sangat dengan tepi.`,"sarawak"),
+EB("awal6-minat-seni",6,6,"lukis",c=>`Buku conteng kau habis sebulan sekali tahun ni — rumah, kereta, muka orang semua kau lukis. Pensel warna kau tinggal pendek-pendek dalam kotak.`,"minat:seni"),
+EB("awal6-minat-bola",6,6,"bola",c=>`Bola kau tendang ke dinding rumah dan sambut balik petang-petang. Sekali bola masuk pasu bunga, kau kutip cepat-cepat sebelum ${c.parent} nampak.`,"minat:bola sepak"),
+EB("awal6-kucing-piring",6,6,"kucing",c=>`Kucing oren dekat pagar tunggu kau petang ni di tempat sama. Kau bagi dia makan dalam piring kecil dan duduk tengok dia makan sampai habis.`,"kucing"),
+];
+
+const EARLY_MOMENTS:EarlyBeat[]=[
+/* momen keluarga 0–1 */
+EB("momen01-makan-semeja",0,1,"makan",c=>`Masa makan malam kau duduk atas riba ${c.parent} tengok semua orang makan. Sudu atas meja kau capai, dia alihkan sudu tu sambil gelak.`),
+EB("momen01-mandi-petang",0,1,"mandi",c=>`Mandi petang dalam besen jadi acara bising satu bilik air. ${c.parent} basah baju, kau gelak tiap kali air percik ke muka dia.`),
+EB("momen01-jalan-petang",0,1,"jalan",c=>`${c.parent} dukung kau jalan petang keliling kawasan rumah. Kau tengok pokok dan burung dari atas bahu dia, tangan pegang baju dia kuat-kuat.`),
+EB("momen01-hujan-tingkap",0,1,"hujan",c=>`Hujan petang turun atas bumbung dan kau dengar bunyi dia dari dukungan ${c.parent} dekat tingkap. Lama-lama mata kau berat dengar bunyi hujan tu.`),
+EB("momen01-lipat-baju",0,1,"lipat",c=>`${c.parent} lipat baju kecil kau atas katil dan kau tarik baju yang dah lipat masuk mulut. Dia lipat semula baju yang sama tiga kali.`),
+EB("momen01-radio-dapur",0,1,"radio",c=>`Radio dapur bunyi lagu lama masa ${c.parent} masak dan kau duduk atas tikar dengar. Bila lagu berhenti, kau bunyi minta lagu lagi.`),
+EB("momen01-kedai-runcit",0,1,"kedai",c=>`Ikut ${c.parent} pergi kedai runcit dekat rumah, kau tengok rak barang dari dukungan dia. Makcik kedai agah kau, kau sorok muka di bahu ${c.parent} sekejap.`),
+EB("momen01-burung-halaman",0,1,"burung",c=>`Burung kecil hinggap atas pagar halaman dan kau tunjuk ke arah dia sambil bunyi kuat. Burung tu terbang, kau tengok tempat dia hinggap lama-lama.`),
+EB("momen01-cerita-tidur",0,1,"tidur",c=>`Sebelum tidur ${c.parent} bercakap perlahan-lahan sebelah buaian kau. Suara dia yang kau dengar sampai mata tertutup.`),
+EB("momen01-gambar-telefon",0,1,"gambar",c=>`${c.parent} tunjuk gambar muka kau dalam telefon dan kau tepuk skrin tu. Gambar tu bergerak, kau gelak tengok muka sendiri.`),
+EB("momen01-sibling-agah",0,1,"sibling",c=>`${c.sibling} agah kau dari tepi tikar buat bunyi pelik-pelik. Kau gelak, dia buat lagi, sampai ${c.parent} suruh berhenti sebab kau dah tersedu-sedu gelak.`,"sibling"),
+EB("momen01-datuk-beranda",0,1,"datuk",c=>`${c.datuk} duduk di beranda dukung kau tengok orang lalu depan rumah. Kau pegang jari dia dan tengok ke arah yang dia tunjuk.`,"datuk"),
+EB("momen01-syif-tengok-tidur",0,1,"syif",c=>`${c.syifParent} balik kerja syif masa rumah dah senyap dan tengok kau tidur sekejap sebelum dia mandi. Selimut kau dia betulkan perlahan-lahan.`,"syif"),
+EB("momen01-kampung-halaman",0,1,"kampung",c=>`Di halaman kampung ${c.parent} dukung kau tengok ayam jalan dekat pokok pisang. Bunyi ayam buat kau terkejut pegang baju dia.`,"kampung"),
+/* momen keluarga 2–3 */
+EB("momen23-pasar-tangan",2,3,"pasar",c=>`Di pasar kau pegang tangan ${c.parent} dan jalan sebelah dia tengok gerai sayur. Penjual bagi kau pegang tomato, kau pegang dua-dua belah tangan takut jatuh.`),
+EB("momen23-taman-gelongsor",2,3,"taman",c=>`Di taman kau naik gelongsor kecil berkali-kali, ${c.parent} sambut di bawah tiap kali. Kali terakhir kau kata sekali lagi, lepas tu sekali lagi.`),
+EB("momen23-kuih-kongsi",2,3,"kuih",c=>`Kuih dalam piring kau kongsi dengan ${c.parent} — kau gigit separuh, bagi dia separuh lagi. Dia makan bahagian dia betul-betul depan kau.`),
+EB("momen23-lopak-hujan",2,3,"hujan",c=>`Lepas hujan kau pijak lopak kecil depan rumah dengan kasut getah. ${c.parent} kata cukup, kau pijak lopak sebelah pula.`),
+EB("momen23-kedai-roti",2,3,"kedai",c=>`Di kedai runcit kau pilih roti sendiri dari rak rendah dan bawa ke kaunter dua-dua belah tangan. Makcik kedai kata pandainya, kau senyum malu-malu.`),
+EB("momen23-besen-kolam",2,3,"air",c=>`Besen besar di bilik air jadi kolam kau petang ni, itik getah berenang keliling kau. ${c.parent} duduk tepi besen basah sebelah baju.`),
+EB("momen23-buku-tidur",2,3,"buku",c=>`Sebelum tidur ${c.parent} baca buku bergambar yang sama lagi. Kau tunjuk gambar kucing sebelum dia sempat sebut, sebab kau dah hafal muka surat tu.`),
+EB("momen23-susun-kasut",2,3,"kasut",c=>`Kasut tepi pintu kau susun berpasang-pasang sebelum masuk rumah. Kasut kau kau letak paling depan, kasut ${c.parent} sebelah dia.`),
+EB("momen23-jalan-kira-pokok",2,3,"jalan",c=>`Jalan petang dengan ${c.parent}, kau kira pokok yang korang lalu kuat-kuat. Kiraan dia lompat-lompat nombor, ${c.parent} kira sama ikut nombor kau.`),
+EB("momen23-makan-semeja",2,3,"makan",c=>`Makan semeja malam ni kau duduk atas kerusi tinggi dan suap nasi sendiri. Nasi tumpah atas meja, ${c.parent} kutip nasi tu masuk pinggan dia.`),
+EB("momen23-lipat-kain",2,3,"lipat",c=>`${c.parent} lipat kain atas tikar dan kau duduk tengah-tengah timbunan kain tu. Baju kecil kau, kau lipat jadi gulungan dan letak atas kepala.`),
+EB("momen23-tengok-hujan",2,3,"hujan",c=>`Hujan turun lebat dan kau lukis gambar atas cermin tingkap yang berwap dengan jari. Gambar tu hilang, kau lukis lagi sebelah dia.`),
+EB("momen23-sibling-main-air",2,3,"sibling",c=>`Kau dan ${c.sibling} main air paip tepi rumah sampai baju basah separuh. ${c.parent} panggil masuk mandi, korang lari masuk rumah tinggalkan selipar basah tepi pintu.`,"sibling"),
+EB("momen23-datuk-kuih",2,3,"datuk",c=>`${c.datuk} bagi kau kuih dalam piring kecil masa duduk di beranda. Kau makan kuih tu perlahan-lahan, serdak penuh atas baju.`,"datuk"),
+EB("momen23-kenduri-jiran",2,3,"kenduri",c=>`Ikut ${c.parent} pergi kenduri jiran satu lorong, kau makan nasi dalam pinggan kecil atas riba dia. Lepas makan kau main dengan budak-budak lorong sampai dia panggil balik.`),
+EB("momen23-kampung-balik",2,3,"kampung",c=>`Balik kampung tahun ni kau makan kuih di dapur dan main di halaman sampai berpeluh. Dalam perjalanan pulang kau tertidur dengan perut kenyang.`,"kampung"),
+EB("momen23-pantai-timur-keropok",2,3,"keropok",c=>`Keropok lekor panas ${c.parent} tiup dulu sebelum bagi kau gigit. Kau gigit sikit-sikit sebab panas, sos dia kau calit dengan jari.`,"pantai-timur"),
+EB("momen23-sabah-tamu",2,3,"tamu",c=>`Di tamu kau pegang tangan ${c.parent} dan tengok buah-buahan atas meja gerai. Bau buah penuh satu kawasan, kau tunjuk buah paling besar.`,"sabah"),
+EB("momen23-sarawak-jeti",2,3,"jeti",c=>`Di jeti kau tengok perahu lalu sambil pegang tangan ${c.parent}. Air sungai bergerak perlahan, daun yang hanyut kau ikut dengan mata sampai jauh.`,"sarawak"),
+/* momen keluarga 4–6 */
+EB("momen46-pasar-malam",4,6,"pasar",c=>`Pasar malam dekat rumah kau pegang tangan ${c.parent} kuat-kuat, bau makanan di mana-mana. Kau pilih kuih sendiri di satu gerai dan pegang bekas dia dua-dua belah tangan.`),
+EB("momen46-taman-main",4,6,"taman",c=>`Di taman kau main gelongsor dan buaian sampai berpeluh. ${c.parent} duduk bangku tengok, kau lambai tiap kali buaian naik tinggi.`),
+EB("momen46-tolong-dapur",4,6,"dapur",c=>`Petang-petang kau tolong ${c.parent} di dapur — pegang sudu, rasa kuah, kena tegur jangan kacau periuk panas. Lepas tu kau susun pinggan atas meja satu-satu.`),
+EB("momen46-buku-tidur",4,6,"buku",c=>`Sebelum tidur ${c.parent} baca buku bergambar dan kau sambung ayat yang kau dah hafal. Muka surat terakhir kau tutup buku tu sendiri.`),
+EB("momen46-jalan-kedai",4,6,"kedai",c=>`Jalan ke kedai runcit dengan ${c.parent}, kau jalan depan sikit dan berhenti tunggu dia di selekoh. Makcik kedai dah kenal muka kau dan tegur nama kau.`),
+EB("momen46-hujan-wap",4,6,"hujan",c=>`Hujan petang turun lebat dan kau lukis rumah atas cermin tingkap yang berwap. ${c.parent} lukis matahari sebelah rumah kau, wap hilang gambar pun hilang.`),
+EB("momen46-kenduri-kecil",4,6,"kenduri",c=>`Kenduri kecil rumah jiran, kau ikut ${c.parent} makan semeja dengan budak-budak lorong. Lepas makan korang main kejar-kejar sampai orang dewasa tegur tiga kali.`),
+EB("momen46-lipat-baju",4,6,"lipat",c=>`Kain lipat atas tikar kau tolong asingkan ikut orang — baju kau satu timbun, baju ${c.parent} satu timbun. Timbunan kau senget, kau betulkan dengan tepuk-tepuk.`),
+EB("momen46-gambar-keluarga",4,6,"gambar",c=>`${c.parent} ambil gambar kau depan rumah dengan baju kegemaran kau. Kau senyum tunjuk gigi, lepas tu lari tengok gambar tu dalam telefon.`),
+EB("momen46-makan-semeja",4,6,"makan",c=>`Makan malam semeja kau cerita benda yang berlaku siang tadi sambil kunyah. ${c.parent} kata telan dulu baru cerita, kau telan cepat-cepat sambung cerita.`),
+EB("momen46-siram-pokok",4,6,"siram",c=>`Petang kau siram pokok tepi rumah sama-sama dengan ${c.parent}, gayung kecil kau isi separuh je. Pokok paling hujung kau siram paling lama sebab itu pokok kau.`),
+EB("momen46-main-sorok",4,6,"sorok",c=>`Main sorok-sorok dalam rumah, ${c.parent} sorok belakang pintu bilik. Kau buka pintu perlahan-lahan dan terkejut sama-sama lepas tu gelak.`),
+EB("momen46-sibling-main",4,6,"sibling",c=>`Kau dan ${c.sibling} main kejar-kejar keliling ruang tamu sampai ${c.parent} suruh berhenti sebab bising. Korang duduk atas tikar tercungap-cungap gelak.`,"sibling"),
+EB("momen46-datuk-beranda",4,6,"datuk",c=>`Duduk di beranda dengan ${c.datuk}, kau dengar dia cerita pasal pokok besar tepi rumah. Kuih dalam piring kecil habis masa cerita belum habis.`,"datuk"),
+EB("momen46-syif-sarapan",4,6,"syif",c=>`${c.syifParent} balik kerja syif dan sarapan semeja dengan kau sebelum dia tidur. Kau tunjuk lukisan semalam, dia tengok sambil menguap dan kata cantik.`,"syif"),
+EB("momen46-kampung-halaman",4,6,"kampung",c=>`Di halaman kampung kau main sampai berpeluh dan makan kuih di dapur. ${c.parent} panggil mandi tiga kali baru kau masuk rumah.`,"kampung"),
+EB("momen46-pantai-pasir",4,6,"pantai",c=>`Di pantai kau bina istana pasir dan kutip kulit kerang masuk poket. ${c.parent} duduk atas tikar tengok, ombak kecil sampai ke kaki kau.`,"pantai"),
+EB("momen46-pantai-timur-keropok",4,6,"keropok",c=>`${c.parent} goreng keropok lekor petang ni dan kau susun keropok dalam piring ikut saiz. Yang paling besar kau makan dulu, sos dia pedas sikit.`,"pantai-timur"),
+EB("momen46-sabah-tamu",4,6,"tamu",c=>`Ikut ${c.parent} pergi tamu, kau tolong pegang beg buah yang ringan. Bau buah dan bunyi orang tawar-menawar penuh satu kawasan, kau jalan rapat-rapat sebelah dia.`,"sabah"),
+EB("momen46-sarawak-perahu",4,6,"perahu",c=>`Perahu kecil lalu depan jeti dan kau lambai sampai perahu tu jauh. ${c.parent} pegang tangan kau dan kata jangan dekat sangat dengan tepi.`,"sarawak"),
+EB("momen46-t20-taman-main",4,6,"taman-main",c=>`Hujung minggu ${c.parent} bawa kau taman permainan dalam pusat beli-belah. Kau naik gelongsor yang sama berkali-kali dan tunjuk ibu jari masa turun.`,"t20"),
+EB("momen46-b40-kotak-rumah",4,6,"kotak",c=>`Kotak kadbod besar jadi rumah mainan kau minggu ni, pintu dia ${c.parent} potongkan. Kau masuk bawa bantal dan buku, dia ketuk kotak tanya boleh masuk tak.`,"b40"),
+];
+
+function chooseEarlyYear(c:EarlyCtx,rng:Rng,memory:VariantMemory,
+  record:(id:string)=>void){
+  const eligible=EARLY_BEATS.filter(b=>earlyEligible(b,c));
+  const beatId=pickVariantId(eligible.map(b=>`awal:${b.id}`),rng,memory);
+  const beat=eligible.find(b=>`awal:${b.id}`===beatId)||eligible[0];
+  record(beatId);
+  const moments=EARLY_MOMENTS.filter(m=>earlyEligible(m,c)&&m.tag!==beat.tag);
+  const momentId=pickVariantId(moments.map(m=>`awal-momen:${m.id}`),rng,memory);
+  const moment=moments.find(m=>`awal-momen:${m.id}`===momentId)||moments[0];
+  if (moment) record(momentId);
+  return {beat,moment,eligibleCount:eligible.length,
+    text:beat.text(c)+(moment?" "+moment.text(c):"")};
+}
+function writeEarlyAnnualBeat(g:Game,npcNote:string){
+  const c=earlyCtxFromGame(g);
+  const rng=mulberry32(((g.rngState||g.seed||1)^0xea116^(g.age*40503))>>>0);
+  g.rngState=((g.rngState||g.seed||1)*1664525+1013904223)>>>0;
+  const chosen=chooseEarlyYear(c,rng,crossLifeVariantMemory,
+    id=>noteVariantInGame(g,id));
+  g.seenStoryTemplateIds.push({id:`awal:${chosen.beat.id}`,age:g.age});
+  if (chosen.moment)
+    g.seenStoryTemplateIds.push({id:`awal-momen:${chosen.moment.id}`,age:g.age});
+  g.seenStoryTemplateIds=g.seenStoryTemplateIds.filter(s=>g.age-s.age<=12);
+  g.recentStoryCategories.push("keluarga");
+  g.recentStoryCategories=g.recentStoryCategories.slice(-12);
+  g.storyBeatHistory.push({age:g.age,cat:"keluarga",templateId:`awal:${chosen.beat.id}`});
+  g.storyBeatHistory=g.storyBeatHistory.slice(-120);
+  if (g.mother.alive||g.father.alive) applyEffects(g,{parent:1});
+  addLog(g,`Umur ${g.age}`,chosen.text,"tahun");
+  /* kematian orang rapat kekal perenggan sendiri; nota cuaca/dunia
+     generik tidak ditampal pada cerita umur 0–6 */
+  const support=annualNoteForAge(g.age,npcNote);
+  if (/meninggal dunia/i.test(support)
+      && /^(Mak|Ayah|Datuk|Nenek|Abang|Kakak|Adik|Anak|Cucu|Pasangan|Kawan rapat)/i.test(support))
+    addLog(g,`Umur ${g.age}`,support,"peristiwa");
+}
+/* Audit umur 0–6: 100 hidup berturut-turut berkongsi memori anti-ulang
+   yang sama, konteks keluarga/negeri/penjagaan berbeza tiap hidup. */
+function runEarlyChildhoodAudit(seed:number){
+  const rng=mulberry32(seed^0xea110);
+  const memory:VariantMemory={};
+  const counts:Record<number,Record<string,number>>={};
+  const eligibleMin:Record<number,number>={};
+  const eligibleSum:Record<number,number>={};
+  let violations=0; const badTexts:string[]=[];
+  const lifeIds:string[][]=[];
+  const BAD=/masa kecil kau|renungan|bakat|minat kau|RM|duit|subsidi|fokus kawasan|label/i;
+  for (let life=0;life<100;life++){
+    const state=rPick(rng,STATES);
+    const family=rPick(rng,["B40","M40","T20"]);
+    const siblingCount=rInt(rng,0,3);
+    const siblingDiff=siblingCount?rInt(rng,1,7):0;
+    const care=rPick(rng,["mak-ayah","mak-ayah","datuk-nenek","pengasuh","taska"]);
+    const workMak=rPick(rng,["rumah","pejabat","syif"]);
+    const workAyah=rPick(rng,["pejabat","syif","rumah"]);
+    const milestones=earlyMilestones(rng);
+    const ids:string[]=[];
+    for (let age=0;age<=6;age++){
+      const c:EarlyCtx={age,state,family,parent:"Mak",
+        penjaga:care==="datuk-nenek"?"Nenek sebelah Mak":care==="pengasuh"?"pengasuh kau"
+          :care==="taska"?(age<4?"cikgu taska kau":"cikgu tadika kau"):"Mak",
+        motherAlive:true,fatherAlive:true,
+        syifParent:workMak==="syif"?"Mak":workAyah==="syif"?"Ayah":null,
+        pejabatParent:workMak==="pejabat"?"Mak":workAyah==="pejabat"?"Ayah":null,
+        sibling:siblingCount?`${siblingDiff>=1?"Kakak":"Adik"} Aina`:null,
+        siblingDiff,siblingCount,
+        datuk:care==="datuk-nenek"||rng()<0.5?"Nenek sebelah Mak":null,
+        care,workMak,workAyah,
+        place:rPick(rng,["kampung","taman","bandar"] as const),
+        personality:[...TRAITS12].sort(()=>rng()-0.5).slice(0,3),
+        interest:rPick(rng,INTERESTS),
+        tadikaMula:care==="taska"?3:rPick(rng,[4,4,5,5,6]),
+        adaKucing:rng()<0.5,milestones};
+      const chosen=chooseEarlyYear(c,rng,memory,id=>recordVariantSeen(id,memory));
+      counts[age]=counts[age]||{};
+      counts[age][chosen.beat.id]=(counts[age][chosen.beat.id]||0)+1;
+      eligibleMin[age]=Math.min(eligibleMin[age]??999,chosen.eligibleCount);
+      eligibleSum[age]=(eligibleSum[age]||0)+chosen.eligibleCount;
+      if (age>=1&&age<=5){
+        ids.push(chosen.beat.id);
+        if (chosen.moment) ids.push(chosen.moment.id);
+      }
+      if (BAD.test(chosen.text)||ADULT_REFLECTION_RE.test(chosen.text)){
+        violations++; if (badTexts.length<3) badTexts.push(chosen.text.slice(0,80));
+      }
+      if (age<=1&&/ayat penuh|gabung dua perkataan|tanya[^.]*kenapa/i.test(chosen.text)) violations++;
+      if (age===2&&/ayat penuh|cerita semula/i.test(chosen.text)) violations++;
+    }
+    lifeIds.push(ids);
+  }
+  let overlapSum=0;
+  for (let i=1;i<lifeIds.length;i++){
+    const prev=new Set(lifeIds[i-1]);
+    const shared=lifeIds[i].filter(id=>prev.has(id)).length;
+    overlapSum+=shared/Math.max(1,lifeIds[i].length);
+  }
+  const avgOverlap=lifeIds.length>1?overlapSum/(lifeIds.length-1):0;
+  const perAge=[0,1,2,3,4,5,6].map(age=>{
+    const entries=Object.entries(counts[age]||{}).sort((a,b)=>b[1]-a[1]);
+    return {age,eligibleMin:eligibleMin[age]||0,
+      eligibleAvg:Math.round((eligibleSum[age]||0)/100*10)/10,
+      topId:entries[0]?.[0]||"—",topCount:entries[0]?.[1]||0,
+      distinct:entries.length};
+  });
+  const failures:string[]=[];
+  for (const row of perAge){
+    if (row.age>=1&&row.age<=5&&row.eligibleMin<14)
+      failures.push(`Umur ${row.age} beat layak paling sikit ${row.eligibleMin}, bawah 14.`);
+    if (row.age>=1&&row.age<=5&&row.topCount>25)
+      failures.push(`Umur ${row.age} beat ${row.topId} mendominasi ${row.topCount}/100 hidup.`);
+  }
+  if (avgOverlap>0.25)
+    failures.push(`Pertindihan ayat umur 1–5 hidup berturut-turut ${(avgOverlap*100).toFixed(1)}% terlalu tinggi.`);
+  if (violations>0)
+    failures.push(`Ayat bawah 7 ada renungan dewasa/label/duit: ${violations} (${badTexts.join(" | ")})`);
+  return {lives:100,perAge,avgOverlap,violations,failures,
+    pass:failures.length===0};
+}
+
 /* Tulis beat tahunan: satu beat utama + paling banyak satu ayat NPC penting. */
 function writeAnnualBeat(g:Game, bigFinance:string, npcNote:string){
   g.seenStoryTemplateIds = g.seenStoryTemplateIds||[];
   g.recentStoryCategories = g.recentStoryCategories||[];
   g.storyBeatHistory = g.storyBeatHistory||[];
+  g.recentEventCategories = g.recentEventCategories||[];
+  /* umur 0–6: pool perkembangan + momen keluarga, bukan skrip tetap */
+  if (g.age<=6){ writeEarlyAnnualBeat(g,npcNote); return; }
+  /* milestone masuk Tahun 1 / sekolah menengah: 5 bingkai berbeza,
+     anti-ulang rentas hidup — bukan ayat yang sama tiap run */
+  if ((g.age===7||g.age===13) && !bigFinance){
+    const guardian=guardianLabel(g);
+    const frames = g.age===7 ? [
+      {id:"pagar",text:`Darjah 1 bermula tahun ni — beg besar, kasut putih, dan kau mula baca ayat mudah sendiri. ${capFirst(guardian)} lambai di pagar sekolah lebih lama daripada perlu.`},
+      {id:"kantin",text:`Tahun 1 tahun ni: benda paling besar bukan kelas, tapi kantin. Kau belajar beratur, pegang duit sendiri, dan ingat meja mana yang selalu kosong masa rehat.`},
+      {id:"beg-berat",text:`Masuk Tahun 1, beg sekolah kau berat sampai bahu senget sebelah. Dalam kelas kau duduk tegak-tegak, takut cikgu nampak kau tak faham apa-apa.`},
+      {id:"kasut-putih",text:`Kasut putih Tahun 1 kau kotor sebelum tengah hari hari pertama. Cikgu kelas kenal nama kau sebab kau orang pertama angkat tangan masa dia tanya siapa dah pandai baca.`},
+      {id:"balik-sendiri",text:`Tahun 1 tahun ni kau mula balik sekolah ikut laluan yang sama tiap hari — kedai runcit, pokok besar, rumah jiran yang ada kucing. Dunia kau jadi besar sikit.`},
+    ] : [
+      {id:"uniform",text:`Tingkatan 1 tahun ni: uniform baharu, sekolah lebih besar, dan senior nampak tinggi-tinggi belaka. Kau sesat cari kelas dua kali minggu pertama.`},
+      {id:"lokar",text:`Masuk sekolah menengah, kau dapat tempat letak beg sendiri dan jadual yang kena salin betul-betul. Subjek pun bertambah — beg makin berat, kepala pun sama.`},
+      ...(g.friendMet&&g.friend.alive?[{id:"kawan-sama",text:`Tingkatan 1 dan ${g.friendShort} masuk sekolah yang sama — lega betul. Kantin sekolah menengah lebih besar, tapi meja korang tetap meja yang sama tiap rehat.`}]:[]),
+      {id:"bas-awal",text:`Sekolah menengah bermula lebih awal pagi. Bas penuh budak besar, kau berdiri pegang tiang dan belajar tidur berdiri lima minit.`},
+      {id:"kelab",text:`Tahun pertama sekolah menengah, cikgu suruh pilih kelab dan persatuan. Borang tu kau renung lama — semua nampak seronok, semua nampak menakutkan sikit.`},
+    ];
+    const frame=milestoneFrame(g,g.age===7?"tahun1":"menengah",frames);
+    const support=annualNoteForAge(g.age,npcNote);
+    g.seenStoryTemplateIds.push({id:`${g.age===7?"tahun1":"menengah"}:${frame.id}`,age:g.age});
+    g.recentStoryCategories.push("sekolah");
+    g.recentStoryCategories=g.recentStoryCategories.slice(-12);
+    g.storyBeatHistory.push({age:g.age,cat:"sekolah",
+      templateId:`${g.age===7?"tahun1":"menengah"}:${frame.id}`});
+    addLog(g,`Umur ${g.age}`,frame.text+(support?" "+support:""),"tahun");
+    return;
+  }
   /* kewangan besar pun ada jarak: kecuali krisis, jangan berturut-turut */
   const financeTooSoon = bigFinance && g.lastFinanceBeatAge!==null
     && g.age-g.lastFinanceBeatAge<2 && !bigFinance.includes("muflis");
   const beat = chooseStoryBeat(storyCtxFromGame(g), g.seenStoryTemplateIds,
     g.recentStoryCategories, Math.random, financeTooSoon?"":bigFinance);
-  if (!beat){ addLog(g,`Umur ${g.age}`,npcNote||`Tahun yang perlahan di ${g.state}.`,"tahun"); return; }
+  const support = annualNoteForAge(g.age, npcNote);
+  if (!beat){ addLog(g,`Umur ${g.age}`,support||`Tahun yang perlahan di ${g.state}.`,"tahun"); return; }
   g.seenStoryTemplateIds.push({id:beat.templateId,age:g.age});
   g.seenStoryTemplateIds = g.seenStoryTemplateIds.filter(s=>g.age-s.age<=12);
   g.recentStoryCategories.push(beat.cat);
@@ -3995,7 +6093,16 @@ function writeAnnualBeat(g:Game, bigFinance:string, npcNote:string){
   else if (beat.cat==="persahabatan"&&g.friend.alive) applyEffects(g,{friend:1});
   else if (beat.cat==="kesihatan") applyEffects(g,{stats:{kesihatan:1}});
   else if (beat.cat==="bakat"||beat.cat==="pencapaian") applyEffects(g,{stats:{kebahagiaan:1}});
-  addLog(g,`Umur ${g.age}`,beat.text+(npcNote?" "+npcNote:""),"tahun");
+  /* kematian orang rapat jadi perenggan sendiri — tidak ditampal
+     hujung beat remeh dalam perenggan yang sama */
+  const deathSupport = /meninggal dunia/i.test(support)
+    && /^(Mak|Ayah|Datuk|Nenek|Abang|Kakak|Adik|Anak|Cucu|Pasangan|Kawan rapat)/i.test(support);
+  if (deathSupport){
+    addLog(g,`Umur ${g.age}`,beat.text,"tahun");
+    addLog(g,`Umur ${g.age}`,support,"peristiwa");
+  } else {
+    addLog(g,`Umur ${g.age}`,beat.text+(support?" "+support:""),"tahun");
+  }
 }
 /* Audit cerita: 100 kehidupan log ringkas melalui pengarah yang sama. */
 function runStoryAudit(seed:number, current?:Game|null){
@@ -4009,9 +6116,9 @@ function runStoryAudit(seed:number, current?:Game|null){
     const personality=[...TRAITS12].sort(()=>rng()-0.5).slice(0,3);
     const interest=rPick(rng,INTERESTS), talent=rPick(rng,["Muzik","Sukan","Matematik","Bahasa","Seni lukis","Teknologi"]);
     const state=rPick(rng,STATES);
-    for (let age=0;age<=80;age++){
+    for (let age=7;age<=80;age++){ /* umur 0–6 diaudit berasingan di bawah */
       const ctx:StoryCtx={age,state,nameShort:"Watak",friendShort:"Kawan",
-        friendAlive:age>=7&&age<friendDeathAge,motherAlive:age<parentDeathAge,fatherAlive:age<parentDeathAge+3,
+        friendAlive:age>=7&&age<friendDeathAge,friendMet:age>=7,motherAlive:age<parentDeathAge,fatherAlive:age<parentDeathAge+3,
         spouseName:age>=spouseAge?"Pasangan":null,childCount:age>=childAge?2:0,
         jobTitle:hasJob&&age>=23&&age<60?"Pekerja":null,studying:age>=18&&age<=22,retired:age>=60,
         interest,talent,personality,siblingName:rng()<0.7?"Adik":null,
@@ -4037,8 +6144,10 @@ function runStoryAudit(seed:number, current?:Game|null){
   if (routineFinance>0) failures.push(`Ayat kewangan rutin: ${routineFinance} — kewangan sepatutnya hanya peristiwa besar/krisis.`);
   const currentCounts:Record<string,number>={};
   for (const h of current?.storyBeatHistory||[]) currentCounts[h.cat]=(currentCounts[h.cat]||0)+1;
+  const early=runEarlyChildhoodAudit(seed);
+  failures.push(...early.failures);
   return {lives:100,total,counts,sorted,financePct,maxCat,maxPct,repeats,routineFinance,
-    bigFinanceCount,failures,pass:failures.length===0,currentCounts,
+    bigFinanceCount,failures,pass:failures.length===0,currentCounts,early,
     currentTotal:(current?.storyBeatHistory||[]).length};
 }
 
@@ -4123,10 +6232,17 @@ function spmEvent(g:Game, repeat=false):PendingEvent {
     spm_sijil:r.cert?"layak":"tidak layak", spm_kredit:r.credits, spm_a:r.aCount,
     spm_subjek:JSON.stringify(r.subjects), spm_percubaan:r.attempts };
   const chain = repeat ? "laluan" : undefined;
+  const frame=milestoneFrame(g,"spm",[
+    {id:"dewan",text:"Dewan sekolah bising dengan suara orang banding slip. Nama kau dipanggil, kau jalan ke depan dengan kaki rasa ringan."},
+    {id:"pagar",text:"Slip keputusan dah di tangan kau, tapi kau baca dia tepi pagar sekolah dulu, jauh sikit dari orang ramai."},
+    {id:"kawan-mesej",text:"Telefon kau bergetar tak berhenti — kawan-kawan mesej tanya keputusan masing-masing. Kau baca slip sendiri dulu sebelum balas sesiapa."},
+    {id:"cikgu-edarkan",text:"Cikgu kelas edarkan slip seorang demi seorang dan berhenti lama sikit depan meja kau sebelum hulur slip tu."},
+    ...(aliveParent(g)?[{id:"tunggu-luar",text:`${g.mother.alive?"Mak":"Ayah"} tunggu luar pagar dari tadi. Kau baca slip tu sekali lalu, lepas tu baru jalan keluar jumpa dia.`}]:[]),
+  ]);
   return {
     id: repeat?"spm-ulang":"spm", category: repeat?"Ulang SPM · Keputusan":"SPM · Peristiwa Wajib",
     title: repeat?`Keputusan Ulang SPM (Percubaan ${r.attempts})`:"Keputusan SPM Keluar",
-    text:`Slip keputusan di tangan. Kategori: ${r.category}. ${certText}. Kredit: ${r.credits} daripada 8 subjek · ${r.aCount} A. ${aliveParent(g)?`${g.mother.alive?"Mak":"Ayah"} tunggu dengan senyuman yang cuba disorokkan.`:"Kau tarik nafas panjang dan fikir langkah seterusnya."} Lepas ni cikgu kaunseling akan semak slip ni subjek demi subjek.`,
+    text:`${frame.text} Kategori: ${r.category}. ${certText}. Kredit: ${r.credits} daripada 8 subjek · ${r.aCount} A. ${aliveParent(g)?`${g.mother.alive?"Mak":"Ayah"} tunggu dengan senyuman yang cuba disorokkan.`:"Kau tarik nafas panjang dan fikir langkah seterusnya."} Lepas ni cikgu kaunseling akan semak slip ni subjek demi subjek.`,
     slip, slipNote:`Kredit = gred C ke atas · Lulus = gred D ke atas · ${r.credits} kredit · ${r.aCount} A · ${r.cert?"Sijil layak":"Tiada sijil"}.`,
     choices:[
       {label:"Terima keputusan, rancang langkah seterusnya",outcome:`Keputusan direkod: ${r.category}, ${r.cert?"sijil layak":"tiada sijil"}, ${r.credits} kredit. Sekarang pilih laluan yang kau memang layak.`,
@@ -4197,8 +6313,15 @@ function pathChoices(g:Game, rejected:string[]):Choice[] {
 }
 function pathEvent(g:Game):PendingEvent {
   const spm = g.spm || evaluateSpm(SPM_SUBJECTS.map(subject=>({subject,mark:0,grade:"E"})),1);
+  const frame=milestoneFrame(g,"aliran",[
+    {id:"kaunseling",text:"Dalam bilik kaunseling, cikgu bentang slip kau atas meja dan lukis laluan-laluan yang terbuka dengan pen merah."},
+    {id:"meja-dapur",text:"Borang permohonan bersusun atas meja dapur rumah. Semua orang bagi pendapat, tapi yang kena tanda pilihan tu kau."},
+    {id:"kawan-banding",text:"Kawan-kawan sibuk banding pilihan masing-masing dalam group chat. Kau senyap baca, lepas tu semak slip sendiri sekali lagi."},
+    {id:"hari-terbuka",text:"Hari terbuka kolej dan institusi penuh gerai dan risalah. Kau kumpul risalah sampai beg penuh, balik rumah baru baca betul-betul."},
+    {id:"malam-semak",text:"Malam ni kau semak syarat tiap laluan satu-satu depan slip kau. Yang slip kau sokong, yang tu je kau berani mohon."},
+  ]);
   return { id:"laluan", category:"Selepas SPM", title:"Mohon Laluan Hidup",
-    text:`Cikgu kaunseling semak slip kau: kategori ${spm.category}, ${spm.cert?"sijil layak":"tiada sijil"}, ${spm.credits} kredit, ${spm.aCount} A. "Layak mohon bukan bermakna terus dapat tawaran," katanya. "Pilih permohonan yang slip kau memang sokong."`,
+    text:`${frame.text} Slip kau: kategori ${spm.category}, ${spm.cert?"sijil layak":"tiada sijil"}, ${spm.credits} kredit, ${spm.aCount} A. Layak mohon bukan bermakna terus dapat tawaran — pilih permohonan yang slip kau memang sokong.`,
     choices: pathChoices(g, rejectedPaths(g)) };
 }
 function tawaranEvent(g:Game):PendingEvent {
@@ -4242,7 +6365,7 @@ function cariKerjaEvent(g:Game):PendingEvent {
     const job = assignJob(qual, g.state, g.spm?.category);
     const monthly = Math.round(job.salary/12);
     return { id:"cari-kerja-awal", category:"Cari Kerja", title:"Dapat Tawaran Kerja",
-      text:`Selepas beberapa minggu mencari di ${g.state} — hantar permohonan, tunggu, interview — ada tawaran yang sesuai kelayakan ${qual}: ${job.title}, ${rm(monthly)} sebulan (${rm(job.salary)} setahun)${job.formal?", kerja formal dengan KWSP":", kerja tidak formal tanpa KWSP"}. Ini hasil tempoh mencari, bukan jaminan serta-merta.`,
+      text:`${firstJobFrameText(g)}Selepas beberapa minggu mencari di ${g.state} — hantar permohonan, tunggu, interview — ada tawaran yang sesuai kelayakan ${qual}: ${job.title}, ${rm(monthly)} sebulan (${rm(job.salary)} setahun)${job.formal?", kerja formal dengan KWSP":", kerja tidak formal tanpa KWSP"}. Ini hasil tempoh mencari, bukan jaminan serta-merta.`,
       choices:[
         {label:`Terima: ${job.title}`, sub:`${rm(monthly)}/bulan${job.formal?" · ada KWSP":" · tidak formal, tiada KWSP"}`,
          outcome:`Kau mula kerja sebagai ${job.title} dengan gaji ${rm(monthly)} sebulan di ${g.state}. ${job.formal?"KWSP mula terkumpul.":"Kerja tidak formal — tiada caruman KWSP."}`,
@@ -4273,7 +6396,7 @@ function graduationEvent(g:Game):PendingEvent {
   let jobB = assignJob(qual, g.state, g.spm?.category);
   if (jobB.title===jobA.title) jobB = {...jobB, title:jobA.title+" (dekat rumah)", salary:Math.round(jobA.salary*0.92)};
   return { id:"graduasi", category:"Kerjaya", title:`Tamat ${qual}!`,
-    text:`Hari tamat pengajian. Kelayakan akhir kau: ${qual}. ${g.ptptn>0?`Hutang PTPTN terkumpul ${rm(g.ptptn)} — bayaran balik hanya bermula bila kau bekerja.`:"Tiada hutang PTPTN untuk laluan ni."} Dua tawaran kerja yang sesuai dengan kelayakan ${qual} menunggu di meja kau.`,
+    text:`${firstJobFrameText(g)}Hari tamat pengajian. Kelayakan akhir kau: ${qual}. ${g.ptptn>0?`Hutang PTPTN terkumpul ${rm(g.ptptn)} — bayaran balik hanya bermula bila kau bekerja.`:"Tiada hutang PTPTN untuk laluan ni."} Dua tawaran kerja yang sesuai dengan kelayakan ${qual} menunggu di meja kau.`,
     choices:[
       {label:`Terima: ${jobA.title}`, sub:`${rm(jobA.salary)}/tahun${jobA.formal?" · ada KWSP":" · tiada KWSP (tidak formal)"}`,
        outcome:`Kau mula kerja sebagai ${jobA.title}, gaji ${rm(jobA.salary)} setahun. Pengalaman bermula dari sifar — promosi perlukan sekurang-kurangnya 3 tahun.`,
@@ -4350,12 +6473,24 @@ function fundingEvent(g:Game):PendingEvent {
     ].filter(c=>!c.locked)};
 }
 
+/* Kerja pertama: bingkai cara tawaran tu sampai, sekali sahaja */
+function firstJobFrameText(g:Game):string {
+  if (g.flags["varian_kerja-pertama"]) return "";
+  const frame=milestoneFrame(g,"kerja-pertama",[
+    {id:"interview",text:"Interview terakhir tu panel tanya soalan yang kau tak jangka, tapi kau jawab juga. "},
+    {id:"kawan-rekomen",text:"Kawan yang kerja situ yang rekomen nama kau pada bos dia. "},
+    {id:"iklan",text:"Iklan jawatan tu kau nampak tampal di papan kenyataan dan dalam telefon serentak minggu yang sama. "},
+    {id:"walk-in",text:"Kau masuk tanya sendiri ada kerja kosong tak, bawa sijil dalam fail plastik. "},
+    {id:"cikgu-cadang",text:"Cikgu lama kau yang cadangkan nama kau bila dengar tempat tu cari orang. "},
+  ]);
+  return frame.text;
+}
 function jobOfferEvent(g:Game):PendingEvent {
   const title = String(g.flags.tawaran_kerja_jawatan||"Pembantu Kedai");
   const salary = Number(g.flags.tawaran_kerja_gaji||20400);
   const job:Job = {title, salary, yearsExp:0, formal:true};
   return { id:"tawaran-kerja", category:"Kerja", title:"Ada Tawaran Kerja",
-    text:`Selepas ${g.unemployedYears>=2?"lebih dua tahun":"beberapa lama"} buat kerja sambilan dan cari peluang, ada tawaran: ${title}, gaji ${rm(Math.round(salary/12))} sebulan di ${g.state}, kerja formal dengan KWSP.`,
+    text:`${firstJobFrameText(g)}Selepas ${g.unemployedYears>=2?"lebih dua tahun":"beberapa lama"} buat kerja sambilan dan cari peluang, ada tawaran: ${title}, gaji ${rm(Math.round(salary/12))} sebulan di ${g.state}, kerja formal dengan KWSP.`,
     choices:[
       {label:`Terima: ${title}`, sub:`${rm(Math.round(salary/12))}/bulan · ada KWSP`,
        outcome:`Kau dapat kerja sebagai ${title} dengan gaji ${rm(Math.round(salary/12))} sebulan. Akhirnya ada pendapatan tetap.`,
@@ -4572,7 +6707,7 @@ function arc29(g:Game):PendingEvent {
       {label:"Tolak, segan",outcome:"Kau tolak sebab segan. Dia tinggalkan barang dapur juga di depan pintu. Degil yang baik.",eff:{friend:5,stats:{kebahagiaan:2},flags:{callback_umur29:"tolak_bantuan_kawan"}}},
     ];
   } else if (baik || pinjam==="bantuan" || String(g.flags.cara_ungkit_umur21)==="halalkan") {
-    text = `${g.friend.name} telefon dengan suara teruja: bisnes/kerjaya dia tengah berkembang dan dia nak kau masuk — jawatan lebih baik yang sesuai kelayakan kau, atau jadi rakan kongsi kecil. "Dulu kau orang pertama percaya aku masa motor rosak. Sekarang aku nak balas." Pinjaman ${rm(amt)} tu rupa-rupanya benih.`;
+    text = `${g.friend.name} telefon dengan suara teruja: bisnes dia tengah berkembang dan dia nak kau masuk — jawatan lebih baik yang sesuai kelayakan kau dalam syarikat dia. "Dulu kau orang pertama percaya aku masa motor rosak. Sekarang aku nak balas." Pinjaman ${rm(amt)} tu rupa-rupanya benih.`;
     choices=[
       {label:"Terima peluang tu",outcome:"Kau terima. Kerja lebih baik dengan kawan lama — dan ada orang yang kau percaya di sebelah.",eff:{salaryMult:g.job?1.25:1,cash:g.job?0:3000,friend:7,stats:{reputasi:5,kebahagiaan:6},flags:{callback_umur29:"terima_peluang_kawan"}}},
       {label:"Tolak baik-baik, kekal tempat sekarang",outcome:"Kau tolak sebab selesa, tapi ajak dia makan meraikan kejayaan dia. Persahabatan tak bergantung pada bisnes.",eff:{friend:5,stats:{kebahagiaan:3},flags:{callback_umur29:"tolak_peluang_kawan"}}},
@@ -4598,7 +6733,7 @@ function arc35(g:Game):PendingEvent {
     : `dulu kau pinjamkan ${rm(amt)}, hutang tu diuji dua-tiga tahun kemudian, sepuluh tahun kemudian dia kembali dengan cara yang tak disangka`;
   let text=""; let choices:Choice[]=[];
   if (t==="Ambisius" || (t==="Setia" && g.friend.closeness>=55)) {
-    text = `${g.friend.name} sekarang berjaya — bisnes/kerjayanya stabil, keluarga pun okay. Majlis kecil di rumah dia, kau antara tetamu pertama dijemput. Dia angkat gelas: "Untuk kawan sejak sekolah." Kau teringat rantaian penuh: ${chain}. Sekarang korang masih di sini.`;
+    text = `${g.friend.name} sekarang berjaya — bisnesnya stabil, keluarga pun okay. Majlis kecil di rumah dia, kau antara tetamu pertama dijemput. Dia angkat gelas: "Untuk kawan sejak sekolah." Kau teringat rantaian penuh: ${chain}. Sekarang korang masih di sini.`;
     choices=[
       {label:"Raikan dan kekalkan persahabatan ni",outcome:"Persahabatan yang bertahan belasan tahun ujian duit bukan benda kecil. Korang janji lepak tiap bulan.",eff:{friend:8,stats:{kebahagiaan:7,reputasi:3},flags:{penutup_arc_umur35:"raikan_kekal_rapat"}}},
       {label:"Minta nasihat bisnes/kerjaya dia",outcome:"Dia kongsi semua tanpa kedekut ilmu. Rangkaian kawan lama memang modal yang tak nampak.",eff:{friend:5,stats:{kepintaran:3,reputasi:2},cash:1500,flags:{penutup_arc_umur35:"minta_nasihat"}}},
@@ -4623,20 +6758,206 @@ function arc35(g:Game):PendingEvent {
   return { id:"arc35", category:`Arc Kawan & Hutang · Penutup Umur ${g.age}`, title:"Enam Belas Tahun Kemudian", text, choices };
 }
 
+/* ===== Kawan pertama: 12 varian popup + 4 varian beat tahunan =====
+   Tempat, masa (Tahun 1–3) dan pilihan berbeza tiap varian. Tiada
+   pilihan yang sudah pun berlaku dalam teks, tiada janji komitmen
+   melampau hari pertama kenal, dan tiap varian ada pilihan pendiam
+   tanpa hukuman — hubungan bermula perlahan dan boleh rapat kemudian.
+   Cara berkenalan disimpan sekali dan disebut semula bertahun kemudian. */
+type FriendVariant = { id:string; label:string; origin:string;
+  text:(g:Game,first:string,tahun:number)=>string;
+  choices:(g:Game,first:string)=>Choice[] };
+const fc=(label:string,sub:string,outcome:string,friend:number,
+  stats:Partial<Stats>):Choice=>({label,sub,outcome,eff:{friend,stats}});
+const FRIEND_VARIANTS:FriendVariant[]=[
+ {id:"kantin",label:"kawan kantin",origin:"korang mula kenal di kantin sekolah",
+  text:(g,f,t)=>`Tahun ${t} di ${g.state}. Waktu rehat, kantin penuh dan semua meja ada orang. Seorang budak pegang bekas makanan, tercari-cari tempat duduk — namanya ${g.friend.name}. Meja kau ada satu kerusi kosong. ${f} pandang kerusi tu, lepas tu pandang kau. Kau nak buat apa?`,
+  choices:(g,f)=>[
+   fc("Tarik kerusi, ajak dia duduk",`"${f} duduk sini je"`,
+     `Kau tarik kerusi kosong tu. ${f} duduk, buka bekal, dan korang tukar rasa makanan sikit-sikit. Rehat esoknya dia cari meja yang sama.`,52,{kebahagiaan:4}),
+   fc("Tanya nama dia dulu","Borak sikit-sikit masa makan",
+     `Kau tanya nama dan kelas dia. ${f} jawab pendek-pendek mula-mula, lepas tu cerita pasal kucing rumah dia sampai loceng berbunyi.`,42,{kebahagiaan:3,kepintaran:1}),
+   fc("Senyum je, makan bekal sendiri dulu","Tak payah paksa borak hari ni",
+     `Kau senyum dan sambung makan. ${f} duduk juga sebab kerusi tu memang kosong, dan korang makan senyap-senyap sebelah menyebelah. Esok dia senyum dulu.`,24,{kebahagiaan:2,disiplin:1})]},
+ {id:"padang",label:"kawan padang",origin:"korang mula kenal di padang masa pendidikan jasmani",
+  text:(g,f,t)=>`Masa pendidikan jasmani Tahun ${t}, cikgu suruh berpasangan baling dan tangkap bola getah. Budak yang berdiri paling dekat dengan kau namanya ${g.friend.name}. Bola pertama ${f} baling melantun jauh ke longkang. Dia pandang kau, muka serba salah. Kau nak buat apa?`,
+  choices:(g,f)=>[
+   fc("Lari ambil bola sama-sama","Gelak dulu, baling kemudian",
+     `Korang lari ambil bola di longkang sama-sama. Lepas tu balingan ${f} makin elok, dan cikgu kata pasangan korang paling seronok tengok.`,50,{kebahagiaan:4,kesihatan:2}),
+   fc("Tunjuk cara pegang bola","Macam cikgu ajar tadi",
+     `Kau tunjuk cara cikgu ajar. ${f} cuba, bola sampai tepat ke tangan kau. Dia jerit seronok sampai cikgu toleh.`,44,{kebahagiaan:3,disiplin:2}),
+   fc("Tangkap je apa yang dia baling","Tak payah komen banyak-banyak",
+     `Kau tangkap je balingan dia yang senget-senget tu tanpa merungut. Hujung kelas ${f} kata, "Nasib baik pasangan aku kau."`,28,{kebahagiaan:2,kesihatan:1})]},
+ {id:"bas",label:"kawan bas sekolah",origin:"korang mula kenal masa tunggu bas sekolah",
+  text:(g,f,t)=>`Pagi-pagi di pondok tunggu bas sekolah, hujan renyai dan bangku basah sebelah. Budak yang berdiri pegang beg besar tu namanya ${g.friend.name}. Bas lambat hari ni. ${f} kira kereta yang lalu dengan suara perlahan, seorang diri. Kau nak buat apa?`,
+  choices:(g,f)=>[
+   fc("Ikut kira kereta sama-sama","Teka warna kereta seterusnya",
+     `Kau sambung kiraan dia. Korang teka warna kereta seterusnya sampai bas sampai — dan esok pagi ${f} dah tunggu dengan kiraan baharu.`,48,{kebahagiaan:4,kepintaran:1}),
+   fc("Tanya dia turun di mana","Rupanya laluan yang sama",
+     `Rupanya rumah ${f} selorong dengan rumah kau. Dalam bas korang duduk dekat-dekat dan borak pasal siapa bangun paling awal.`,44,{kebahagiaan:3}),
+   fc("Duduk hujung bangku, dengar je","Kiraan dia jadi latar pagi kau",
+     `Kau duduk hujung bangku dan dengar dia kira. Bila bas sampai, ${f} kata "jumpa esok" macam korang dah kenal lama.`,22,{kebahagiaan:2})]},
+ {id:"perpustakaan",label:"kawan perpustakaan",origin:"korang mula kenal di perpustakaan sekolah",
+  text:(g,f,t)=>`Di perpustakaan sekolah Tahun ${t}, kau nak ambil buku cerita bergambar yang sama dengan seorang budak lain. Namanya ${g.friend.name}. Tangan korang capai buku tu serentak. ${f} tarik tangan balik cepat-cepat. Kau nak buat apa?`,
+  choices:(g,f)=>[
+   fc("Bagi dia baca dulu, kau baca lepas ni","Janji tukar buku minggu depan",
+     `${f} baca buku tu laju-laju sebab tak nak kau tunggu lama. Minggu depan dia sendiri cari kau bawa buku tu, siap cerita bahagian paling best.`,46,{kebahagiaan:3,kepintaran:2}),
+   fc("Baca sama-sama tepi rak","Seorang pegang, seorang selak",
+     `Korang baca sama-sama tepi rak sampai cikgu perpustakaan tegur suruh duduk. Gambar dalam buku tu korang tengok bergilir-gilir.`,50,{kebahagiaan:4,kepintaran:2}),
+   fc("Ambil buku lain, senyum je","Buku lain pun ada gambar haiwan",
+     `Kau ambil buku sebelah dan senyum. ${f} duduk meja yang sama juga akhirnya, dan sekali-sekala tunjuk gambar dalam buku dia pada kau.`,24,{kebahagiaan:2,kepintaran:1})]},
+ {id:"seni",label:"kawan kelas seni",origin:"korang mula kenal masa kelas seni",
+  text:(g,f,t)=>`Kelas seni Tahun ${t}: cikgu suruh lukis rumah impian. Krayon warna hijau kau hilang entah ke mana. Budak di meja sebelah, ${g.friend.name}, ada dua batang hijau. ${f} tengah lukis pokok besar-besar. Kau nak buat apa?`,
+  choices:(g,f)=>[
+   fc("Minta pinjam krayon hijau dia","Pokok kau pun nak hijau juga",
+     `${f} bagi pinjam dan tanya rumah impian kau ada kolam tak. Lukisan korang dua-dua ada pokok besar — cikgu tampal sebelah menyebelah.`,46,{kebahagiaan:4}),
+   fc("Tukar krayon biru kau dengan hijau dia","Adil, dua-dua dapat warna",
+     `Pertukaran krayon tu jadi perjanjian tetap tiap kelas seni. ${f} siap simpan warna kegemaran kau dalam kotak pensel dia.`,44,{kebahagiaan:3,disiplin:1}),
+   fc("Lukis pokok warna lain je","Pokok ungu pun pokok juga",
+     `Pokok kau jadi warna ungu. ${f} tengok lama-lama, lepas tu lukis bunga ungu dalam lukisan dia juga. Korang gelak senyap-senyap.`,26,{kebahagiaan:3})]},
+ {id:"hujan",label:"kawan masa hujan",origin:"korang mula kenal masa hujan lebat tunggu orang ambil",
+  text:(g,f,t)=>`Hujan lebat masa balik sekolah Tahun ${t}. Kau tunggu bawah bumbung kantin dengan seorang budak lain — ${g.friend.name}. Air hujan tempias kena kasut korang. ${f} pegang beg atas kepala macam payung. Kau nak buat apa?`,
+  choices:(g,f)=>[
+   fc("Kongsi tempat kering yang sikit tu","Berdiri rapat-rapat elak tempias",
+     `Korang berdiri rapat di sudut paling kering. Sambil tunggu, ${f} cerita pasal lopak besar depan pagar yang dia pernah pijak. Bila orang ambil kau sampai, dia lambai dulu.`,46,{kebahagiaan:4}),
+   fc("Teka siapa kena ambil dulu","Kalah kena cerita lawak",
+     `Korang teka siapa kena ambil dulu. ${f} kalah dan cerita lawak yang tak kelakar langsung — itu yang buat kau gelak betul-betul.`,48,{kebahagiaan:4}),
+   fc("Tengok hujan je sama-sama","Senyap pun tak apa",
+     `Korang tengok hujan turun sama-sama tanpa banyak cakap. Anehnya, senyap tu tak rasa kekok langsung.`,24,{kebahagiaan:2})]},
+ {id:"sukaneka",label:"kawan sukaneka",origin:"korang mula kenal masa sukaneka sekolah",
+  text:(g,f,t)=>`Sukaneka sekolah Tahun ${t}: acara lari bawa bola pingpong atas sudu, berpasangan sambung bergilir. Pasangan kau budak yang kau tak berapa kenal — ${g.friend.name}. Giliran ${f} dulu, bola dia goyang-goyang atas sudu. Kau tunggu di garisan tengah. Kau nak buat apa?`,
+  choices:(g,f)=>[
+   fc("Sorak nama dia kuat-kuat","Bagi dia semangat sampai garisan",
+     `Kau sorak nama ${f} sampai orang toleh. Dia sampai garisan tengah tanpa jatuhkan bola, hulur sudu pada kau dengan muka bangga.`,50,{kebahagiaan:4,kesihatan:1}),
+   fc("Tunggu dengan tangan dah sedia","Fokus, jangan bagi bola jatuh masa tukar",
+     `Pertukaran sudu korang paling kemas dalam acara tu. Walaupun tak menang, ${f} kata korang patut masuk lagi tahun depan.`,42,{kebahagiaan:3,disiplin:2}),
+   fc("Senyum dan angguk je","Tak payah sorak, dia tengah fokus",
+     `Kau senyum dan angguk. ${f} sampai juga, dan masa rehat dia duduk sebelah kau minum air kotak sama-sama.`,26,{kebahagiaan:2})]},
+ {id:"kumpulan",label:"kawan kerja kumpulan",origin:"korang mula kenal masa kerja kumpulan dalam kelas",
+  text:(g,f,t)=>`Cikgu bahagi kumpulan Tahun ${t} untuk buat poster haiwan. Dalam kumpulan kau ada ${g.friend.name}, yang dari tadi senyap je pegang gunting. Poster korang belum ada tajuk. Kawan lain sibuk berebut nak lukis. Kau nak buat apa?`,
+  choices:(g,f)=>[
+   fc(`Tanya ${f} nak buat bahagian mana`,"Dia pun ada idea agaknya",
+     `Rupanya ${f} pandai lukis haiwan betul-betul. Poster kumpulan korang jadi paling kemas, dan dia mula bercakap banyak lepas tu — dengan kau dulu.`,48,{kebahagiaan:3,kepintaran:2}),
+   fc("Bagi dia tugas tulis tajuk poster","Tulisan dia nampak kemas",
+     `Tajuk poster tulisan ${f} memang kemas. Dia senyum malu-malu masa cikgu puji kumpulan korang.`,42,{kebahagiaan:3,disiplin:1}),
+   fc("Buat bahagian kau, biar dia selesa dulu","Nanti dia masuk sendiri",
+     `Kau buat bahagian kau tanpa paksa dia bercakap. Separuh jalan, ${f} hulur gambar haiwan yang dia lukis senyap-senyap. Cantik betul.`,28,{kebahagiaan:2,kepintaran:1})]},
+ {id:"pindah",label:"kawan yang baru pindah",origin:"dia baru pindah masuk kelas kau masa tu",
+  text:(g,f,t)=>`Pagi ni cikgu bawa masuk budak baharu dalam kelas Tahun ${t}. Namanya ${g.friend.name}, baru pindah ke ${g.state}. Beg dia masih ada tag nama sekolah lama. Waktu rehat, ${f} berdiri tepi pintu kelas, tak tahu nak pergi mana. Kau nak buat apa?`,
+  choices:(g,f)=>[
+   fc("Ajak dia pergi kantin sama-sama","Tunjuk jalan, tunjuk meja biasa",
+     `Kau tunjuk ${f} jalan ke kantin dan meja yang biasa kosong. Dia tanya banyak benda pasal sekolah ni, kau jawab macam pemandu pelancong kecil.`,52,{kebahagiaan:4,reputasi:2}),
+   fc("Tanya sekolah lama dia macam mana","Mesti dia rindu kawan lama",
+     `${f} cerita pasal sekolah lama dia perlahan-lahan. Lepas tu dia tanya pasal sekolah ni pula. Borak tu sambung sampai loceng.`,44,{kebahagiaan:3,kepintaran:1}),
+   fc("Lambai je, biar dia biasa dulu","Hari pertama memang penat",
+     `Kau lambai dan senyum. ${f} lambai balik. Esoknya dia yang datang tanya kantin buka pukul berapa — padahal dia dah tahu.`,24,{kebahagiaan:2})]},
+ {id:"buaian",label:"kawan taman permainan",origin:"korang mula kenal berebut buaian di taman",
+  text:(g,f,t)=>`Petang di taman dekat rumah, buaian tinggal satu yang kosong. Kau sampai serentak dengan seorang budak — ${g.friend.name}. Korang dua-dua pegang rantai buaian yang sama. ${f} pandang kau. Kau pandang dia. Kau nak buat apa?`,
+  choices:(g,f)=>[
+   fc("Kira sampai sepuluh, gilir-gilir","Adil untuk dua-dua",
+     `Korang kira sampai sepuluh bergilir-gilir sampai pening. Lepas tu ${f} tolak buaian untuk kau, kau pula tolak untuk dia. Petang tu jadi panjang.`,48,{kebahagiaan:4,kesihatan:1}),
+   fc("Bagi dia naik dulu","Kau tolakkan buaian dia",
+     `${f} naik dulu dan kau tolak. Dia jerit seronok, lepas tu turun sendiri bagi giliran kau tanpa disuruh.`,44,{kebahagiaan:4}),
+   fc("Pergi gelongsor dulu, buaian kemudian","Gelongsor pun kosong tu",
+     `Kau pergi gelongsor dulu. Tak lama lepas tu ${f} datang gelongsor juga, dan korang main kejar-kejar keliling taman sampai orang panggil balik.`,28,{kebahagiaan:3,kesihatan:1})]},
+ {id:"tambahan",label:"kawan kelas tambahan",origin:"korang mula kenal di kelas tambahan petang",
+  text:(g,f,t)=>`Kelas tambahan petang Tahun ${t}, cikgu bagi latihan matematik yang susah sikit. Budak sebelah meja kau, ${g.friend.name}, dah siap separuh. Kau sangkut soalan ketiga. ${f} perasan kau kira guna jari bawah meja. Kau nak buat apa?`,
+  choices:(g,f)=>[
+   fc("Tanya dia cara soalan tu","Malu sikit, tapi nak faham",
+     `${f} tunjuk cara dia kira, perlahan-lahan. Soalan seterusnya kau siap sendiri dan tunjuk dia — dia angguk macam cikgu kecil.`,46,{kebahagiaan:3,kepintaran:3}),
+   fc("Ajak semak jawapan sama-sama lepas siap","Banding jawapan satu-satu",
+     `Korang semak jawapan sama-sama. Ada satu soalan dua-dua salah cara yang sama — korang gelak dan betulkan sama-sama.`,44,{kebahagiaan:3,kepintaran:2}),
+   fc("Siapkan sendiri dulu, tanya kemudian","Cuba dulu baru tanya",
+     `Kau cuba sendiri sampai habis. Masa nak balik ${f} tanya soalan ketiga tu dapat tak — rupanya dia pun sangkut soalan yang sama.`,26,{kebahagiaan:2,disiplin:2})]},
+ {id:"sepupu",label:"kawan yang dikenalkan keluarga",origin:"korang dikenalkan melalui keluarga masa tu",
+  text:(g,f,t)=>`Hujung minggu ni ada kenduri kecil di rumah saudara. Sepupu kau tarik tangan seorang budak dan kata, "Ni ${g.friend.name}, kawan aku. Korang main sama." ${f} pegang pinggan kuih, senyum malu-malu. Kau nak buat apa?`,
+  choices:(g,f)=>[
+   fc("Ajak main kejar-kejar di halaman","Budak-budak lain pun ikut",
+     `Korang main kejar-kejar di halaman sampai berpeluh. Masa nak balik, ${f} tanya sekolah kau kat mana — rupanya sekolah yang sama.`,48,{kebahagiaan:4,kesihatan:1}),
+   fc("Duduk makan kuih sama-sama dulu","Borak pasal sekolah masing-masing",
+     `Korang duduk tepi tangga makan kuih dan borak. Rupanya ${f} kelas sebelah je di sekolah kau — selama ni tak pernah tegur.`,44,{kebahagiaan:3}),
+   fc("Senyum, duduk dekat sepupu kau dulu","Biar biasa perlahan-lahan",
+     `Kau senyum dan duduk dekat sepupu kau. Tak lama lepas tu ${f} hulur kuih paling sedap dalam pinggan dia pada kau.`,24,{kebahagiaan:2})]},
+];
+const FRIEND_BEAT_VARIANTS:{id:string;label:string;origin:string;
+  text:(g:Game,first:string)=>string}[]=[
+ {id:"beat-bas",label:"kawan bas sekolah",origin:"korang mula kenal masa tunggu bas sekolah",
+  text:(g,f)=>`Tahun ni kau mula rapat dengan ${f} — kawan bas sekolah kau. Pagi-pagi korang kira kereta yang lalu sambil tunggu bas, dan dalam bas korang duduk dekat-dekat borak pasal semalam.`},
+ {id:"beat-padang",label:"kawan padang",origin:"korang mula kenal di padang masa pendidikan jasmani",
+  text:(g,f)=>`Tahun ni kau mula rapat dengan ${f} — kawan padang kau. Masa pendidikan jasmani korang selalu berpasangan, dan rehat pun korang duduk semeja kongsi jajan.`},
+ {id:"beat-taman",label:"kawan taman permainan",origin:"korang mula kenal di taman permainan dekat rumah",
+  text:(g,f)=>`Tahun ni kau mula rapat dengan ${f} — kawan taman permainan kau. Petang-petang korang main buaian dan gelongsor bergilir-gilir sampai orang panggil balik.`},
+ {id:"beat-kelas",label:"kawan sebelah meja",origin:"korang mula kenal sebab duduk sebelah meja dalam kelas",
+  text:(g,f)=>`Tahun ni kau mula rapat dengan ${f} — kawan sebelah meja kau dalam kelas. Mula-mula pinjam pemadam, lepas tu pinjam pembaris, lama-lama borak pun tak berhenti.`},
+];
+function setFriendOrigin(g:Game, id:string, label:string, origin:string, age:number){
+  g.flags.kawan_asal=id;
+  g.flags.kawan_asal_label=label;
+  g.flags.kawan_asal_ayat=origin;
+  g.flags.kawan_kenal_umur=age;
+  g.flags.kawan_sifat=g.friendTrait;
+}
+function friendVariantEligible(g:Game, v:FriendVariant):boolean {
+  if (v.id==="sepupu")
+    return (g.npcs||[]).some(n=>n.alive&&!n.left
+      &&["Sepupu","Adik-beradik","Saudara rapat"].includes(n.relationToPlayer));
+  return true;
+}
 function friendIntro(g:Game):PendingEvent {
+  const pool=FRIEND_VARIANTS.filter(v=>friendVariantEligible(g,v));
+  const chosenId=pickVariantId(pool.map(v=>`kawan-pertama:${v.id}`),Math.random);
+  const v=pool.find(x=>`kawan-pertama:${x.id}`===chosenId)||pool[0];
+  noteVariantInGame(g,chosenId);
+  setFriendOrigin(g,v.id,v.label,v.origin,g.age);
+  const first=g.friendShort;
   return { id:"kawan-pertama", category:"Sekolah Rendah", title:"Kawan Baharu",
-    text:`Hari pertama Tahun 1 di ${g.state}. Budak sebelah meja kau namanya ${g.friend.name}. Pemadam dia separuh, bekal kau bau sedap, dan cikgu kata duduk tempat masing-masing. Waktu rehat, ${g.friendShort} pandang bekal kau, lepas tu pandang bekal sendiri. Kau nak buat apa?`,
-    choices:[
-      {label:"Kongsi bekal dengan dia", sub:"Kawan rapat cepat, perut kau kurang kenyang sikit",
-       outcome:`Kau bahagi bekal dua. ${g.friendShort} makan sambil senyum, lepas tu bagi kau separuh pemadam dia. Perut kau bunyi sikit waktu kelas petang, tapi rasa seronok dapat kawan baharu tu lebih kuat.`,
-       eff:{friend:58,stats:{kebahagiaan:4,kesihatan:-1}}},
-      {label:"Ajak main tiap petang", sub:"Seronok dan aktif, kerja sekolah kadang tertangguh",
-       outcome:`Petang-petang korang main sampai Mak panggil balik. Badan penat, hati gembira — cuma ada hari kerja sekolah siap lambat sebab leka bermain.`,
-       eff:{friend:52,stats:{kebahagiaan:6,kesihatan:2,disiplin:-3}}},
-      {label:"Duduk sebelah dia dalam kelas", sub:"Belajar sama-sama, rapat perlahan-lahan",
-       outcome:`Korang jadi pasangan meja tetap. Bila tak faham, tanya sebelah. Bila cikgu tanya, tolong ingatkan jawapan perlahan-lahan. Rapatnya perlahan, tapi kukuh.`,
-       eff:{friend:46,stats:{kepintaran:3,disiplin:3,kebahagiaan:2}}},
-    ]};
+    text:v.text(g,first,Math.max(1,Math.min(3,g.age-6))),
+    choices:v.choices(g,first) };
+}
+/* Sebahagian hidup: kawan pertama masuk melalui beat tahunan,
+   tanpa popup soalan langsung. */
+function introduceFriendByBeat(g:Game, age=g.age):string {
+  const chosenId=pickVariantId(FRIEND_BEAT_VARIANTS.map(v=>`kawan-pertama:${v.id}`),Math.random);
+  const v=FRIEND_BEAT_VARIANTS.find(x=>`kawan-pertama:${x.id}`===chosenId)
+    ||FRIEND_BEAT_VARIANTS[0];
+  noteVariantInGame(g,chosenId);
+  setFriendOrigin(g,v.id,v.label,v.origin,age);
+  g.friendMet=true;
+  g.friend.closeness=Math.max(g.friend.closeness||0,36+rnd(0,14));
+  g.arcStage="Kawan rapat diperkenalkan — pencetus hutang dijadualkan umur 19";
+  return v.text(g,g.friendShort);
+}
+/* Simpanan lama: popup template bekal lama yang belum dijawab diganti
+   varian belum dilihat — kawan yang sama, tiada kawan berganda. */
+function repairFriendIntroSave(g:Game){
+  try {
+    const seenList=JSON.parse(String(g.flags.varian_dilihat||"[]"));
+    if (Array.isArray(seenList)) for (const id of seenList)
+      if (typeof id==="string"&&!crossLifeVariantMemory[id])
+        mergeVariantMemory({[id]:{count:1,lastSeq:crossLifeVariantSeq+1}});
+  } catch { /* senarai rosak diabaikan */ }
+  const ev=g.pending;
+  if (ev?.id==="kawan-pertama"){
+    const allText=[ev.text||"",...ev.choices.map(c=>c.label)].join(" ");
+    if (/Pemadam dia separuh|Ajak main tiap petang|Duduk sebelah dia dalam kelas/.test(allText)){
+      g.pending=friendIntro(g);
+      g.friendMet=true;
+    }
+    return;
+  }
+  if (!g.friendMet && g.age<16 && !g.flags.kawan_rancang_cara){
+    const rng=mulberry32(((g.seed||1)^0xf21e9)>>>0);
+    const planAge=g.age<7?7:g.age<=9?g.age:10;
+    g.flags.kawan_rancang_umur=planAge;
+    g.flags.kawan_rancang_cara=rng()<0.28?"beat":"popup";
+    g.scheduled=(g.scheduled||[]).filter(s=>s.id!=="kawan-pertama");
+    if (g.flags.kawan_rancang_cara==="popup"&&planAge<=9)
+      g.scheduled.push({age:planAge,id:"kawan-pertama"});
+  }
+  if (!g.friendMet && g.age>=10 && g.age<16) introduceFriendByBeat(g);
+  if (g.friendMet && !g.flags.kawan_asal)
+    setFriendOrigin(g,"sekolah-rendah","kawan sekolah rendah",
+      "korang mula kenal masa sekolah rendah",7);
 }
 
 /* death / retirement / sick-parent events */
@@ -4649,7 +6970,7 @@ function parentDeathEvent(g:Game, who:"mother"|"father"):PendingEvent {
   const cost = adult ? 2000 : 0;
   return { id:"kematian-"+who, category:"Keluarga · Peristiwa Penting",
     title:`${label} Meninggal Dunia`,
-    text:`${label} (${p.name}) meninggal dunia pada umur ${p.deathAge}, semasa kau berumur ${g.age}. ${other.alive?`${otherLabel} ada di sisi, cuba kuat untuk semua orang.`:"Kau uruskan semuanya dengan bantuan saudara-mara."} ${adult?"Urusan pengebumian dan kenduri perlukan belanja — ikut kemampuan kau.":"Kau masih kecil; keluarga yang uruskan semuanya, kau cuma perlu berkabung."}`,
+    text:`${label} (${p.name}) meninggal dunia pada umur ${p.deathAge}, semasa kau berumur ${g.age}.${p.deathCause?` ${p.deathCause}`:""} ${other.alive?`${otherLabel} ada di sisi, cuba kuat untuk semua orang.`:"Kau uruskan semuanya dengan bantuan saudara-mara."} ${adult?"Urusan pengebumian dan kenduri perlukan belanja — ikut kemampuan kau.":"Kau masih kecil; keluarga yang uruskan semuanya, kau cuma perlu berkabung."}`,
     choices:[
       {label: adult?`Tanggung kos pengebumian (${rm(cost)})`:"Ikut keluarga uruskan semuanya",
        outcome: adult?`Kau tanggung kos urusan terakhir ${label}. Berat, tapi ini bakti terakhir yang kau mampu buat.`:`Keluarga uruskan semuanya. Kau pegang tangan ${other.alive?otherLabel:"saudara"} sepanjang hari tu.`,
@@ -4666,7 +6987,7 @@ function parentDeathEvent(g:Game, who:"mother"|"father"):PendingEvent {
 function friendDeathEvent(g:Game):PendingEvent {
   return { id:"kematian-kawan", category:"Kawan · Peristiwa Penting",
     title:`${g.friendShort} Meninggal Dunia`,
-    text:`Kawan rapat sejak sekolah rendah, ${g.friend.name}, meninggal dunia pada umur ${g.friend.deathAge}. Kau berumur ${g.age}. Semua cerita lama — termasuk kisah pinjaman dulu — tiba-tiba jadi kenangan yang tak boleh ditambah lagi.`,
+    text:`Kawan rapat sejak sekolah rendah, ${g.friend.name}, meninggal dunia pada umur ${g.friend.deathAge}. Kau berumur ${g.age}.${g.friend.deathCause?` ${g.friend.deathCause}`:""} Semua cerita lama — termasuk kisah pinjaman dulu — tiba-tiba jadi kenangan yang tak boleh ditambah lagi.`,
     choices:[
       {label:"Pergi ziarah keluarga dia",outcome:"Keluarga dia sambut kau macam anak sendiri. 'Dia selalu cerita pasal awak.'",eff:{stats:{kebahagiaan:-8,reputasi:2}}},
       {label:"Kumpul kawan-kawan lama, kenang dia",outcome:"Korang kumpul dan cerita pasal dia sampai gelak dan menangis silih berganti.",eff:{stats:{kebahagiaan:-5}}},
@@ -4674,8 +6995,8 @@ function friendDeathEvent(g:Game):PendingEvent {
 }
 
 function pencenEvent(g:Game):PendingEvent {
-  return { id:"pencen", category:"Kerjaya · Umur 60", title:"Pencen",
-    text:`Umur 60. ${g.lastJob?`Kerja terakhir kau: ${g.lastJob}. `:""}Mulai sekarang tiada gaji, tiada caruman KWSP baharu, tiada bos. KWSP terkumpul ${rm(g.kwsp)} — kau keluarkan sikit-sikit tiap tahun untuk belanja hidup.`,
+  return { id:"pencen", category:`Kerjaya · Umur ${g.age}`, title:"Pencen",
+    text:`Umur ${g.age}. ${g.lastJob?`Kerja terakhir kau: ${g.lastJob}. `:""}Mulai sekarang tiada gaji, tiada caruman KWSP baharu, tiada bos. KWSP terkumpul ${rm(g.kwsp)} — kau keluarkan sikit-sikit tiap tahun untuk belanja hidup.`,
     choices:[
       {label:"Terima pencen dengan tenang",outcome:"Pagi tanpa alarm kerja. Badan dan kepala sama-sama lega.",eff:{stats:{kebahagiaan:5,kesihatan:2}}},
       {label:"Rancang hobi dan rutin baharu",outcome:"Kau susun rutin pencen: jalan pagi, hobi, masa dengan orang tersayang.",eff:{stats:{kebahagiaan:4,disiplin:2}}},
@@ -4728,9 +7049,10 @@ function makeSeriousCandidate(g:Game, rng:Rng):Character {
     ? playerGroup : rPick(rng,groups);
   const gender = g.gender==="Lelaki"?"Perempuan":"Lelaki";
   const used = usedActiveNames(g);
-  let name = namedIdentity(rng,group,religion,gender).name;
-  for (let i=0;i<30 && used.has(name);i++) name = namedIdentity(rng,group,religion,gender).name;
-  if (used.has(name)) name = `${name.split(" ")[0]} ${rInt(rng,2,99)}`;
+  /* pasangan: nama diberi dan patronimiknya (mentua) tidak sama
+     dengan keluarga pemain — tidak nampak macam adik-beradik */
+  const name = uniqueNpcName(g,rng,gender,"Pasangan",used,
+    {group,religion,forbidden:familyForbiddenNames(g)});
   const cand = makeCharacter(rng,{name,gender,familyBg:group,religion,
     age:Math.max(21,g.age+rInt(rng,-3,3)),state:g.state,birthState:g.state,
     tier:"A",relationToPlayer:"Pasangan",marital:"Hubungan serius",
@@ -4947,7 +7269,7 @@ function pasanganEvent(g:Game):PendingEvent {
 function anakEvent(g:Game):PendingEvent {
   const sp=g.npcs?.find(n=>n.id===g.spouseId);
   return { id:"anak", category:"Keluarga", title:"Fikir Pasal Anak",
-    text:`Kau dan ${sp?sp.name.split(" ")[0]:"pasangan kau"} berbincang pasal anak${g.childrenCount?` lagi (sekarang ${g.childrenCount} orang)`:""}. Korang bincang macam mana nak besarkan anak nanti.`,
+    text:`Kau dan ${sp?sp.name.split(" ")[0]:"pasangan kau"} berbincang pasal anak${livingChildren(g).length?` lagi (sekarang ${livingChildren(g).length} orang)`:""}. Korang bincang macam mana nak besarkan anak nanti.`,
     choices:[
       {label:"Ya, kami bersedia ada anak", sub:"Belanja permulaan lebih kurang RM3,000",
        outcome:"Sembilan bulan kemudian, anak kau lahir. Tangisan pertama tu ubah semua keutamaan hidup kau.",
@@ -4977,11 +7299,14 @@ function specialEvent(id:string, g:Game):PendingEvent|null {
     case "arc22": return g.friend.alive?arc22(g):null;
     case "arc29": return g.friend.alive?arc29(g):null;
     case "arc35": return g.friend.alive?arc35(g):null;
-    case "kawan-pertama": return friendIntro(g);
+    case "kawan-pertama":
+      if (g.flags.kawan_asal) return null; /* kawan sama, sekali sahaja */
+      if (g.age>10){ introduceFriendByBeat(g); return null; }
+      return friendIntro(g);
     case "kematian-mother": return parentDeathEvent(g,"mother");
     case "kematian-father": return parentDeathEvent(g,"father");
     case "kematian-kawan": return friendDeathEvent(g);
-    case "pencen": return pencenEvent(g);
+    case "pencen": return g.age>=60?pencenEvent(g):null;
     case "ibu-bapa-sakit": return sickParentEvent(g);
     case "pasangan": return g.spouseId?null:pasanganEvent(g);
     case "pasangan-serius": return pasanganSeriusEvent(g);
@@ -4991,8 +7316,14 @@ function specialEvent(id:string, g:Game):PendingEvent|null {
     case "agama-proses": return agamaProsesEvent(g);
     case "agama-tolak": return agamaTolakEvent(g);
     case "anak": { const sp=g.npcs?.find(n=>n.id===g.spouseId);
-      return sp&&sp.marital==="Berkahwin"?anakEvent(g):null; }
+      return sp&&sp.marital==="Berkahwin"&&sp.age>=21&&sp.age<=42&&g.age<=41
+        &&livingChildren(g).length<5?anakEvent(g):null; }
     case "pilihan-raya-dunia": return g.age>=18?electionEvent(g):null;
+    /* event lesen lama dalam giliran/jadual: semak semula sekarang —
+       tidak layak dibuang senyap, layak ditulis ikut umur semasa */
+    case "lesen-motor": case "lesen-kereta":
+      return licenseOfferEligible(g,id as LicenseKind)
+        ? licenseEvent(g,id as LicenseKind) : null;
     default: return null;
   }
 }
@@ -5135,14 +7466,12 @@ function applyEffects(g:Game, eff:Effects) {
     if (sp0 && sp0.marital==="Berkahwin"){
       const rng=mulberry32((g.rngState||g.seed||1)^0x1234^(g.childrenCount*999));
       const cg=rng()<0.5?"Lelaki":"Perempuan";
-      const kidReligion=childReligionOf(g.religion||"lain-lain",sp0.religion);
-      const group=familyGroupOf(g);
-      const given=givenForReligion(group,kidReligion,cg,rInt(rng,0,5));
-      const fatherFirst=(g.gender==="Lelaki"?g.name:sp0.name).split(" ")[0];
-      const surname=group==="Cina"?(g.gender==="Lelaki"?g.name:sp0.name).split(" ")[0]:"";
-      let kidName=childFullName({fatherGroup:group,fatherFirst,surname},cg,given);
-      if (usedActiveNames(g).has(kidName))
-        kidName=uniqueNpcName(g,rng,cg,"Anak",usedActiveNames(g),{group,religion:kidReligion});
+      const kidReligion=childReligionOf(g.religion||"lain-lain",sp0.religion,rng);
+      /* patronimik anak tepat nama diberi Ayah; nama diberi anak
+         berbeza daripada ibu bapa, datuk nenek dan adik-beradiknya */
+      const kidName=uniqueNpcName(g,rng,cg,"Anak",usedActiveNames(g),
+        {...familyNpcNameOpts(g,"Anak",cg),religion:kidReligion});
+      const group=(familyNpcNameOpts(g,"Anak",cg).group)||familyGroupOf(g);
       const kid=makeCharacter(rng,{name:kidName,age:0,gender:cg,state:g.state,birthState:g.state,tier:"A",
         familyBg:group,religion:kidReligion,
         relationToPlayer:"Anak",closeness:90,trust:90,education:"Belum bersekolah",job:null,salary:0,cash:0,debt:0,ptptn:0,kwsp:0});
@@ -5179,7 +7508,12 @@ function newGame(manualName:string, gender:string, state:string, family:Game["fa
     religionProfile(fam.motherReligion||fam.religion));
   const father = makePerson(fam.fatherName, rnd(26,42), startAge, rnd(60,82),
     religionProfile(fam.fatherReligion||fam.religion));
-  const friendName = randomFriendName();
+  let friendName = randomFriendName(state);
+  const familyGivens = new Set([name,mother.name,father.name]
+    .map(n=>nameKey(givenPartOf(n))));
+  for (let i=0;i<60 && ([name,mother.name,father.name].includes(friendName.full)
+      || familyGivens.has(nameKey(givenPartOf(friendName.full))));i++)
+    friendName = randomFriendName(state);
   /* sebelum pilihan pertama umur 7, kawan belum berkenalan — nilai ditetapkan oleh pilihan itu */
   const friend = makePerson(friendName.full, 0, startAge, startAge>=16?rnd(62,82):0,
     {religion:friendName.religion,religiosity:friendName.religiosity,
@@ -5195,14 +7529,30 @@ function newGame(manualName:string, gender:string, state:string, family:Game["fa
   const birthText = `Aku lahir sebagai ${gender==="Perempuan"?"perempuan":"lelaki"} di ${state}, Malaysia. Tarikh lahir aku ${birthDate}. Nama aku ${name}. Mak aku ${mother.name}, umur ${mother.ageAtBirth} tahun. Ayah aku ${father.name}, umur ${father.ageAtBirth} tahun.${campuranText}${merantauAyat}`;
   const seed = Math.floor(Math.random()*900000000)+100000000;
   const seedRng = mulberry32(seed);
+  /* kawan pertama: Tahun 1–3, sebahagian hidup melalui beat tahunan
+     tanpa popup soalan langsung */
+  const friendPlanAge = startAge>=16 ? 7
+    : 7+(seedRng()<0.5?0:seedRng()<0.6?1:2);
+  const friendPlanMode = startAge>=16 ? "beat" : seedRng()<0.28 ? "beat" : "popup";
   const personality = [...TRAITS12].sort(()=>seedRng()-0.5).slice(0,3);
   const talent = rPick(seedRng,["Muzik","Sukan","Matematik","Bahasa","Seni lukis","Teknologi","Memasak","Kepimpinan"]);
   const siblingCount = rInt(seedRng,0,3);
+  const siblingUsed = new Set([name,mother.name,father.name,friendName.full]);
+  const siblingForbidden = new Set<string>();
+  for (const full of [name,mother.name,father.name,friendName.full]){
+    const p=parsePersonName(full,fam.fatherGroup);
+    reserveNames(siblingForbidden,p.given,p.patronymic,p.surname);
+  }
+  reserveNames(siblingForbidden,fam.fatherFirst,fam.surname);
   const siblingNames = Array.from({length:siblingCount},()=>{
     const sg = seedRng()<0.5?"Lelaki":"Perempuan";
-    const given = givenForReligion(fam.fatherGroup, fam.religion, sg, rInt(seedRng,0,5));
+    const given = pickDistinctName(
+      givenPoolFor(fam.fatherGroup,fam.religion,sg),siblingForbidden,seedRng);
+    reserveNames(siblingForbidden,given);
+    const sibName = childFullName(fam,sg,given);
+    siblingUsed.add(sibName);
     const offset = startAge===0 ? rInt(seedRng,1,7) : rInt(seedRng,-5,6);
-    return { name:childFullName(fam,sg,given), gender:sg, age:Math.max(0,startAge+offset) };
+    return { name:sibName, gender:sg, age:Math.max(0,startAge+offset) };
   });
   const g:Game = {
     version:"3.0.2",
@@ -5221,6 +7571,7 @@ function newGame(manualName:string, gender:string, state:string, family:Game["fa
     npcCounters:{interactions:0,conflicts:0,moves:0,births:0,deaths:0},
     lifeId: Math.random().toString(36).slice(2)+Date.now().toString(36),
     name, nameShort:fam.playerShort, friendShort:friendName.short, birthDate,
+    birthYear:new Date().getFullYear()-startAge,
     asalNama:fam.asalLabel, campuran:fam.campuran, friendGender:friendName.gender, merantau:!!merantau,
     gender, state, family, age:startAge,
     status: schoolStatus(startAge),
@@ -5236,14 +7587,17 @@ function newGame(manualName:string, gender:string, state:string, family:Game["fa
     studying:null, path:null, spm:null, qualification:"Tiada SPM", studyBoost:0,
     mother, father, friend,
     friendMet: startAge>=16, friendTrait: pick(TRAITS),
-    flags:{}, arcStage: startAge>=16 ? "Belum bermula — pencetus dijadualkan umur 19" : "Belum bermula — kawan rapat belum diperkenalkan",
+    flags:{kawan_rancang_umur:friendPlanAge,kawan_rancang_cara:friendPlanMode},
+    arcStage: startAge>=16 ? "Belum bermula — pencetus dijadualkan umur 19" : "Belum bermula — kawan rapat belum diperkenalkan",
     scheduled: startAge>=16
       ? [{age:17,id:"spm"},{age:18,id:"laluan"},{age:19,id:"arc19"}]
-      : [{age:7,id:"kawan-pertama"},{age:17,id:"spm"},{age:18,id:"laluan"},{age:19,id:"arc19"}],
+      : [...(friendPlanMode==="popup"?[{age:friendPlanAge,id:"kawan-pertama"}]:[]),
+         {age:17,id:"spm"},{age:18,id:"laluan"},{age:19,id:"arc19"}],
     eventQueue:[],
     seen:[], lastSeen:{}, timeline:[], activitiesUsed:[], slotsLeft:2,
     focusLabels:[], activityNotes:[],
-    pending:null, dead:false, deathCause:"",
+    pending:null, dead:false, deathCause:"", deathCauseShort:"",
+    peakNetWorth:startCash,
   };
   /* Draft 2.3: populasi awal ikut peringkat umur (Tier C agregat sahaja) */
   ensureNpcPopulation(g, mulberry32(seed^0x9e3779b9), Infinity);
@@ -5251,10 +7605,11 @@ function newGame(manualName:string, gender:string, state:string, family:Game["fa
   if (startAge===0) {
     addLog(g,"Kelahiran",birthText,"sistem");
   } else {
+    const friendBeatText=introduceFriendByBeat(g,7);
     g.timeline = [
       {age:16,title:"Umur 16 · Tingkatan 4",text:`Sekarang aku Tingkatan 4 di ${state}. SPM tahun depan — aktiviti Belajar tahun ni dan tahun depan memang bantu keputusan. Duit poket ${rm(startCash)}. Mak (${mother.name}) umur ${mother.age}, Ayah (${father.name}) umur ${father.age}. Kawan rapat aku ${friend.name}. Tekan + Umur untuk ke tahun SPM.`,kind:"sistem"},
       {age:13,title:"Masuk Sekolah Menengah",text:`Tingkatan 1. Uniform baharu, sekolah lebih besar. ${friendName.short} masuk sekolah yang sama — lega.`,kind:"tahun"},
-      {age:7,title:"Kawan Baharu",text:`Di sekolah rendah, kau berkenalan dengan ${friend.name}. Kongsi pemadam, kongsi bekal. Dari situ makin rapat.`,kind:"arc"},
+      {age:7,title:"Kawan Baharu",text:`Di sekolah rendah, kau berkenalan dengan ${friend.name}. ${friendBeatText.replace(/^Tahun ni kau mula rapat dengan [^—]+— /,"Dari situ korang makin rapat — ")}`,kind:"arc"},
       {age:0,title:"Kelahiran",text:birthText,kind:"sistem"},
     ];
     g.seen = ["kawan-pertama"];
@@ -5287,15 +7642,16 @@ function ageNpc(g:Game, p:Person, who:"mother"|"father"|"friend") {
   else p.health = clamp(p.health + rnd(-1,1));
   const risk = npcDeathRisk(p.age, who==="friend") * (p.health<35?1.6:1);
   if (Math.random()<risk) {
+    p.deathCause = npcDeathCauseFor(p.age,p.health,null,Math.random);
     p.alive = false; p.deathAge = p.age; p.health = 0;
     if (who==="friend") {
       g.scheduled = g.scheduled.filter(s=>!s.id.startsWith("arc"));
       if (!g.flags.arc_hutang_tamat) g.arcStage = `${p.name} meninggal dunia — arc kawan terhenti, tinggal kenangan`;
       g.eventQueue.push("kematian-kawan");
-      addLog(g,`${g.friendShort} meninggal dunia`,`Kawan rapat kau ${p.name} meninggal dunia pada umur ${p.deathAge}, semasa kau berumur ${g.age}.`,"arc");
+      addLog(g,`${g.friendShort} meninggal dunia`,`Kawan rapat kau ${p.name} meninggal dunia pada umur ${p.deathAge}, semasa kau berumur ${g.age}. ${p.deathCause}`,"arc");
     } else {
       g.eventQueue.push("kematian-"+who);
-      addLog(g,`${who==="mother"?"Mak":"Ayah"} meninggal dunia`,`${who==="mother"?"Mak":"Ayah"} (${p.name}) meninggal dunia pada umur ${p.deathAge}, semasa kau berumur ${g.age}.`,"peristiwa");
+      addLog(g,`${who==="mother"?"Mak":"Ayah"} meninggal dunia`,`${who==="mother"?"Mak":"Ayah"} (${p.name}) meninggal dunia pada umur ${p.deathAge}, semasa kau berumur ${g.age}. ${p.deathCause}`,"peristiwa");
     }
   }
 }
@@ -5411,8 +7767,8 @@ function ageUpCore(prev:Game):Game {
 
   if (g.age<=17) g.status = schoolStatus(g.age);
 
-  // retirement at 60
-  if (g.age>=60 && !g.retired) {
+  // retirement at 60 — tangguh jika masih belajar, jangan potong pengajian
+  if (g.age>=60 && !g.retired && !g.studying) {
     g.retired = true;
     if (g.job) { g.lastJob = g.job.title; g.job = null; }
     g.status = "Bersara";
@@ -5420,27 +7776,32 @@ function ageUpCore(prev:Game):Game {
   }
 
   if (g.age>=7 && g.age<=12) {
-    /* Duit poket kecil masuk, kantin/alat tulis/mainan keluar. Tunai kekal kecil. */
+    /* Ibu bapa/penjaga tanggung makan, rumah, sekolah dan transport.
+       Duit poket hanya belanja peribadi kecil + simpan dalam tabung:
+       belanja tidak habiskan hampir semua poket setiap tahun. */
     finStage = "kanak";
     const pocket = g.family==="B40"?420:g.family==="M40"?840:1680;
-    finIncome(pocket, "Duit poket ibu bapa");
-    const spend = Math.round(pocket*(0.86+Math.random()*0.10));
-    finSpend({"Makan":Math.round(spend*0.52),"Pendidikan":Math.round(spend*0.20),
-      "Transport":Math.round(spend*0.10),"Gaya hidup":spend-Math.round(spend*0.82)}, false);
-    if (g.cash>500) finSpend({"Gaya hidup":Math.round((g.cash-500)*0.6)}, false);
+    finIncome(pocket, aliveParent(g)?"Duit poket ibu bapa":"Duit poket penjaga / keluarga");
+    const spend = Math.round(pocket*(0.52+Math.random()*0.16));
+    finSpend({"Jajan kantin":Math.round(spend*0.55),
+      "Mainan / alat tulis":Math.round(spend*0.30),
+      "Lain-lain kecil":spend-Math.round(spend*0.85)}, false);
+    if (g.cash>1800) finSpend({"Mainan / alat tulis":Math.round((g.cash-1800)*0.25)}, false);
     g.status = schoolStatus(g.age);
   } else if (g.age>=13 && g.age<=17) {
-    /* Duit poket remaja + sambilan kecil; kantin, transport, topup, pakaian
-       dan barang sekolah ditolak — tunai tidak naik macam gaji dewasa. */
+    /* Tinggal dengan keluarga: asas hidup ibu bapa/penjaga tanggung.
+       Duit poket/sambilan kecil untuk jajan, topup, pakaian kecil,
+       hiburan dengan kawan — dan sebahagian disimpan. */
     finStage = "remaja";
     const pocket = g.family==="B40"?1080:g.family==="M40"?1920:3840;
-    finIncome(pocket, "Duit poket ibu bapa");
+    finIncome(pocket, aliveParent(g)?"Duit poket ibu bapa":"Duit poket penjaga / keluarga");
     if (g.age>=16 && Math.random()<0.5) finIncome(rnd(400,1000), "Kerja sambilan kecil");
-    const spend = Math.round(fin.income*(0.84+Math.random()*0.11));
-    finSpend({"Makan":Math.round(spend*0.38),"Transport":Math.round(spend*0.20),
-      "Bil dan telefon":Math.round(spend*0.15),"Pendidikan":Math.round(spend*0.10),
-      "Gaya hidup":spend-Math.round(spend*0.83)}, false);
-    if (g.cash>2500) finSpend({"Gaya hidup":Math.round((g.cash-2500)*0.5)}, false);
+    const spend = Math.round(fin.income*(0.62+Math.random()*0.14));
+    finSpend({"Jajan kantin":Math.round(spend*0.34),
+      "Topup / telefon":Math.round(spend*0.18),
+      "Keluar dengan kawan / hiburan":Math.round(spend*0.28),
+      "Pakaian kecil / barang sendiri":spend-Math.round(spend*0.80)}, false);
+    if (g.cash>4500) finSpend({"Keluar dengan kawan / hiburan":Math.round((g.cash-4500)*0.25)}, false);
     g.status = schoolStatus(g.age);
   } else if (g.studying) {
     finStage = "pelajar";
@@ -5490,7 +7851,7 @@ function ageUpCore(prev:Game):Game {
     const withdraw = Math.min(g.kwsp, 12000);
     g.kwsp -= withdraw;
     finIncome(withdraw, "Pengeluaran KWSP");
-    if ((g.childrenCount||0)>0) finIncome(2400, "Sokongan anak / keluarga");
+    if (adultLivingChildren(g).length>0) finIncome(2400, "Sokongan anak / keluarga");
     else if (aliveParent(g)) finIncome(1200, "Sokongan keluarga");
     const cost = Math.round(rentCost(g)*0.6);
     /* belanja asas, kesihatan dan rumah ditolak; kekurangan dipotong,
@@ -5514,13 +7875,13 @@ function ageUpCore(prev:Game):Game {
     const spouse = g.spouseId ? g.npcs?.find(n=>n.id===g.spouseId) : null;
     /* pendapatan pasangan (gaji bulanan NPC × 12) masuk isi rumah —
        dan belanja pasangan/anak di bawah keluar semula */
-    const spouseContrib = spouse?.alive&&spouse.salary ? Math.round(spouse.salary*12*0.45) : 0;
+    const spouseContrib = spouseContribution(spouse);
     finIncome(Math.round(salary*worldIncomeMult(g)), "Gaji");
     if (spouseContrib>0) finIncome(spouseContrib, "Pendapatan pasangan");
     const kwspPekerja = g.job.formal ? Math.round(salary*ECON.kwspPekerja) : 0;
     if (kwspPekerja+tax>0) finSpend({"KWSP & cukai":kwspPekerja+tax}, false);
-    const childCost = Math.min(g.childrenCount||0,5)*3300;
-    const familyCost = (spouse?.alive?4800:0) + childCost;
+    const childCost = Math.min(dependentChildren(g).length,5)*3300;
+    const familyCost = (spouse?.alive&&spouse.marital==="Berkahwin"?4800:0) + childCost;
     const parts = livingParts(cost,{withParents,ownHouse:!!g.flags.ada_rumah});
     if (familyCost>0) parts["Keluarga / anak"] = familyCost;
     if (g.flags.ada_kereta) parts["Transport"] += 2400;
@@ -5552,9 +7913,11 @@ function ageUpCore(prev:Game):Game {
     g.flags.gig_terakhir = monthly;
     finIncome(gigYear, "Pendapatan gig / sambilan");
     const spouseU = g.spouseId ? g.npcs?.find(n=>n.id===g.spouseId) : null;
-    if (spouseU?.alive && spouseU.salary) finIncome(Math.round(spouseU.salary*12*0.45), "Pendapatan pasangan");
+    const spouseContribU = spouseContribution(spouseU);
+    if (spouseContribU>0) finIncome(spouseContribU, "Pendapatan pasangan");
     const expense = withParents ? 6000 : Math.round(rentCost(g)*0.65);
-    const familyCostU = (spouseU?.alive?3600:0) + Math.min(g.childrenCount||0,5)*3300;
+    const familyCostU = (spouseU?.alive&&spouseU.marital==="Berkahwin"?3600:0)
+      + Math.min(dependentChildren(g).length,5)*3300;
     /* urutan kekurangan: tunai → sokongan keluarga kecil → hutang keluarga
        dalam had RM5,000 → belanja dipotong */
     let familyCover = 0;
@@ -5604,14 +7967,15 @@ function ageUpCore(prev:Game):Game {
   /* pasangan meninggal / cerai dikesan daripada NPC pasangan */
   if (g.spouseId){
     const sp=g.npcs.find(n=>n.id===g.spouseId);
-    if (sp && !sp.alive){ g.spouseId=null; importantNote=`Pasangan kau ${sp.name} meninggal dunia. Rumah terasa sunyi lain macam.`; }
+    if (sp && !sp.alive){ g.spouseId=null; importantNote=`Pasangan kau, ${firstNameOf(sp.name)}, meninggal dunia tahun ni.${sp.deathCause?` ${sp.deathCause}`:""} Rumah terasa sunyi lain macam.`; }
   }
   /* peluang pasangan & anak melalui barisan peristiwa (tidak menimpa peristiwa lain) */
   if (!g.spouseId && g.age>=23 && g.age<=40 && !g.studying && Math.random()<0.30
       && !g.eventQueue.includes("pasangan") && Number(g.flags.pasangan_tolak_tahun||0)<g.age-1)
     g.eventQueue.push("pasangan");
   const spouseNpc = g.spouseId ? g.npcs.find(n=>n.id===g.spouseId) : null;
-  if (spouseNpc && spouseNpc.marital==="Berkahwin" && g.age>=24 && g.age<=41 && g.childrenCount<5 && Math.random()<0.34
+  if (spouseNpc && spouseNpc.marital==="Berkahwin" && g.age>=24 && g.age<=41
+      && spouseNpc.age>=21 && spouseNpc.age<=42 && livingChildren(g).length<5 && Math.random()<0.34
       && !g.eventQueue.includes("anak") && Number(g.flags.anak_tangguh_tahun||0)<g.age-1)
     g.eventQueue.push("anak");
   /* bisnes & pelaburan pemain: pulangan tidak dijamin */
@@ -5625,7 +7989,8 @@ function ageUpCore(prev:Game):Game {
   }
   if (Number(g.flags.pelaburan||0)>0){
     const gain=Math.round(Number(g.flags.pelaburan)*(Math.random()*0.22-0.07));
-    if (gain>=0) finIncome(gain,"Pulangan pelaburan"); else finSpend({"Pelaburan":-gain});
+    const income=applyInvestmentResult(g,gain); /* rugi kurangkan pokok */
+    if (income>0) finIncome(income,"Pulangan pelaburan");
     /* pulangan pelaburan rutin: panel Aset sahaja, bukan cerita */
   }
   /* bankrap: hutang keluarga di had + tunai kosong berpanjangan → penstrukturan */
@@ -5650,9 +8015,9 @@ function ageUpCore(prev:Game):Game {
     const cashEnd = Math.max(0,g.cash);
     const cashChange = cashEnd - fin.cashStart;
     if (finStage==="kanak")
-      finNote = `Duit poket ${rm(fin.income)} masuk tahun ni, habis untuk kantin, alat tulis dan mainan kecil. Baki dompet sekarang ${rm(cashEnd)}.`;
+      finNote = `${aliveParent(g)?"Mak/Ayah":"Penjaga/keluarga"} tanggung makan, sekolah dan transport. Duit poket ${rm(fin.income)} masuk tahun ni untuk jajan kantin dan mainan/alat tulis kecil (${rm(totalExpenses)}), selebihnya kau simpan dalam tabung. Baki tabung sekarang ${rm(cashEnd)}.`;
     else if (finStage==="remaja")
-      finNote = `Duit poket habis untuk kantin, transport dan topup — belanja ${rm(totalExpenses)} daripada ${rm(fin.income)} yang masuk. Tinggal ${rm(cashEnd)} saja dalam dompet.`;
+      finNote = `${aliveParent(g)?"Mak/Ayah":"Penjaga/keluarga"} tanggung makan dan tempat tinggal. Duit poket untuk jajan, topup, pakaian kecil dan keluar dengan kawan — belanja ${rm(totalExpenses)} daripada ${rm(fin.income)} yang masuk, sebahagian lagi kau simpan. Baki sekarang ${rm(cashEnd)}.`;
     else if (finStage==="pelajar")
       finNote = cashChange<0
         ? `Elaun cukup-cukup untuk makan dan sewa bilik, tapi hujung semester duit memang ketat — belanja ${rm(totalExpenses)} tahun ni${fin.loanIn>0&&g.tookPtptn?", sebahagiannya pinjaman PTPTN":""}.`
@@ -5685,26 +8050,35 @@ function ageUpCore(prev:Game):Game {
     if (fin.loanIn>0) recordTx(g,`Pinjaman masuk umur ${g.age}`,fin.loanIn,"Pinjaman");
   }
 
-  // player death
-  let cause = "";
-  if (g.stats.kesihatan<=0) cause = "Kesihatan jatuh ke sifar.";
-  else if (g.age>=103) cause = "Meninggal dunia dengan tenang pada usia yang sangat lanjut.";
-  else if (g.age>60) {
+  /* kematian pemain: punca ditentukan sekali ikut umur/konteks dan
+     disimpan — usia tua/penyakit dominan, mati mengejut/kemalangan
+     minoriti kecil berkonteks (rider, kerja berisiko, air, banjir) */
+  updatePeakNetWorth(g);
+  if (g.stats.kesihatan<=0)
+    return finalizePlayerDeath(g,pickIllnessDeathCause(g,Math.random));
+  if (g.age>=103)
+    return finalizePlayerDeath(g,{kind:"tenang",short:"Meninggal dengan tenang",
+      long:"Meninggal dunia dengan tenang pada usia yang sangat lanjut."});
+  const sudden = pickAnnualSuddenDeath(g,Math.random);
+  if (sudden) return finalizePlayerDeath(g,sudden);
+  if (g.age>60) {
     const risk = Math.pow((g.age-60)/40,2) * (g.stats.kesihatan<40?0.55:0.2);
-    if (Math.random()<risk) cause = "Meninggal dunia akibat kesihatan yang merosot.";
-  }
-  if (cause) {
-    g.dead = true; g.deathCause = cause; g.pending = null;
-    addLog(g,`Umur ${g.age} · Pengakhiran`,`${cause} Hidup ${g.name} tamat pada umur ${g.age}.`,"sistem");
-    return g;
+    if (Math.random()<risk)
+      return finalizePlayerDeath(g,pickIllnessDeathCause(g,Math.random));
   }
 
   void focus; void story;
   /* Draft 2.2: pengarah cerita pilih satu beat utama tahun ni.
      Peralihan besar (sekolah, SPM, graduasi, pencen, kematian) tetap
      datang melalui popup/barisan peristiwa, bukan laporan sistem. */
+  /* kawan pertama melalui beat tahunan — tiada popup soalan */
+  const friendBeatNote = (!g.friendMet && g.age>=7 && g.age<=9
+    && g.flags.kawan_rancang_cara==="beat"
+    && g.age>=Number(g.flags.kawan_rancang_umur||7))
+    ? introduceFriendByBeat(g) : "";
   writeAnnualBeat(g, bigFinanceNote,
-    [worldNote,importantNote].filter(Boolean).slice(0,1).join(" "));
+    [friendBeatNote,worldNote,importantNote].filter(Boolean)
+      .map(n=>annualNoteForAge(g.age,n as string)).find(Boolean)||"");
 
   // mandatory / queued first — sequential, never overwritten
   if (popNextPending(g)) return g;
@@ -5720,7 +8094,7 @@ function ageUpCore(prev:Game):Game {
   /* Draft 2.2: popup rotate kategori; peristiwa duit cooldown ≥4 tahun
      kecuali krisis kewangan sebenar (hutang keluarga hampir had). */
   const MONEY_EVENT_IDS = new Set(["skim-pelaburan","sewa-naik","deposit-rumah","telefon-rosak",
-    "tolong-ibu-bapa-duit","kursus-naik","sambilan-cuti","lesen-motor","lesen-kereta","interview"]);
+    "tolong-ibu-bapa-duit","kursus-naik","sambilan-cuti"]);
   const financeCrisis = (g.debtFamily||0)>=4000;
   const moneyCooldown = g.lastFinanceEventAge!==null && g.lastFinanceEventAge!==undefined
     && g.age-g.lastFinanceEventAge<4 && !financeCrisis;
@@ -5753,7 +8127,10 @@ function ageUpCore(prev:Game):Game {
         outcome:"Interview berjalan lancar dan tempat baharu nampak lebih sesuai dengan hidup kau sekarang. Kau terima dan mula bab baharu."};
     }
     if (choices.length) {
-      g.pending = normalizePending(g, { id:def.id, category:def.cat, title:fill(def.title,g), text:fill(def.text,g), choices });
+      /* lesen: teks/pilihan dijana semula ikut umur & duit semasa */
+      g.pending = normalizePending(g, (def.id==="lesen-motor"||def.id==="lesen-kereta")
+        ? licenseEvent(g,def.id as LicenseKind)
+        : { id:def.id, category:def.cat, title:fill(def.title,g), text:fill(def.text,g), choices });
       if (!g.seen.includes(def.id)) g.seen.push(def.id);
       g.lastSeen[def.id]=g.age;
       g.recentEventCategories = [...recentEventCats, def.cat].slice(-8);
@@ -5781,8 +8158,20 @@ function normalizePending(g:Game, ev:PendingEvent):PendingEvent {
   if (open.length<2) open.push({label:"Minta nasihat orang terdekat",
     outcome:"Kau minta nasihat orang terdekat dan fikir masak-masak sebelum buat keputusan besar.",
     eff:{stats:{kepintaran:1,kebahagiaan:1}}});
-  /* popup dunia: maksimum 4 pilihan */
-  return {...ev, choices:ev.category==="Dunia" ? open.slice(0,4) : open};
+  /* popup dunia: maksimum 4 pilihan, tetapi pilihan percuma tidak
+     boleh terbuang oleh pemotongan; minimum 2 terbuka kekal. */
+  if (ev.category==="Dunia" && open.length>4){
+    const kept=open.slice(0,4);
+    const isFree=(c:Choice)=>!(c.eff.cash&&c.eff.cash<0);
+    if (!kept.some(isFree)){
+      const free=open.slice(4).find(isFree);
+      if (free) kept[3]=free;
+      else kept[3]={label:"Teruskan hidup seperti biasa",
+        outcome:"Kau teruskan hidup seperti biasa tahun ini.",eff:{stats:{disiplin:1}}};
+    }
+    return {...ev, choices:kept};
+  }
+  return {...ev, choices:open};
 }
 
 function choose(prev:Game, idx:number):Game {
@@ -5807,10 +8196,12 @@ function chooseCore(prev:Game, idx:number):Game {
     addLog(g,`${ev.title} — kau pilih: ${choice.label}`,choice.outcome,kind);
   }
   if (g.stats.kesihatan<=0 && !g.dead) {
-    g.dead = true; g.deathCause = "Kesihatan jatuh ke sifar.";
-    addLog(g,"Pengakhiran",`Hidup ${g.name} tamat pada umur ${g.age}.`,"sistem");
-    return g;
+    /* punca sepadan kejadian/pilihan yang menjatuhkan kesihatan —
+       kemalangan hanya jika kejadian itu sendiri kemalangan */
+    return finalizePlayerDeath(g,pickIllnessDeathCause(g,Math.random,
+      `${ev.title} ${ev.text} ${choice.label} ${choice.outcome}`));
   }
+  updatePeakNetWorth(g);
   if (choice.eff.chain) {
     const next = specialEvent(choice.eff.chain, g);
     if (next) {
@@ -5824,11 +8215,428 @@ function chooseCore(prev:Game, idx:number):Game {
   return g;
 }
 
+/* ===== Saat Terakhir: kad kematian identiti HidupKuMY =====
+   Penanda versi reka bentuk — flag kad versi sebelum ini (v4 kad
+   ungu template contoh; v3 gambar roh; v2 merpati) tidak menghalang
+   kad baharu keluar sekali pada muatan pertama versi ini untuk
+   simpanan yang wataknya sudah meninggal. Penanda hanya ditulis
+   bila pengguna sendiri tutup kad atau tekan butang dalam kad;
+   lepas tu muat semula tidak paksa lagi. */
+const DEATH_CARD_FLAG = "saat_terakhir_hidupku_dilihat_v5";
+
+/* ===== Punca kematian: ditentukan SEKALI masa meninggal, disimpan
+   (deathCause ayat penuh + deathCauseShort label kad), dan ayat yang
+   sama dipakai kad, log terakhir dan Ringkasan. Render tidak pernah
+   rawak semula. Kebarangkalian ikut umur dan konteks hidup sebenar:
+   usia tua/penyakit dominan; mati mengejut dan kemalangan minoriti
+   kecil yang berpunca daripada kerja, kenderaan, air atau banjir
+   yang memang ada dalam hidup watak. Diagnosis spesifik (kanser,
+   buah pinggang, komplikasi kencing manis) hanya jika penyakit itu
+   memang pernah direkod dalam log/flag watak sendiri. */
+type DeathCausePick = {kind:string; short:string; long:string};
+function humanDeathCauseForAge(age:number):string {
+  if (age>=85) return "Kesihatannya makin merosot pada usia yang sangat lanjut, dan tahun ni badannya akhirnya tak mampu bertahan lagi.";
+  if (age>=65) return "Kesihatannya makin merosot pada usia tua, dan tahun ni badannya akhirnya tak mampu bertahan lagi.";
+  if (age>=50) return "Kesihatannya merosot teruk sejak kebelakangan ni, dan tahun ni badannya akhirnya tak mampu bertahan lagi.";
+  if (age>=18) return "Kesihatannya jatuh mendadak tahun ni, dan dia meninggal dunia sebelum sempat pulih.";
+  return "Kesihatannya merosot teruk, dan dia meninggal dunia pada usia yang masih muda.";
+}
+function deathShortFromLong(long:string, age:number):string {
+  const c = String(long||"");
+  if (/serangan jantung/i.test(c)) return "Serangan jantung mengejut";
+  if (/strok/i.test(c)) return "Strok";
+  if (/jangkitan paru-paru|radang paru-paru|pneumonia/i.test(c)) return "Jangkitan paru-paru";
+  if (/kemalangan motosikal/i.test(c)) return "Kemalangan motosikal";
+  if (/kemalangan.*tempat kerja|kemalangan di (kilang|bengkel|ladang|kebun)/i.test(c)) return "Kemalangan tempat kerja";
+  if (/kemalangan jalan|dilnggar|dilanggar/i.test(c)) return "Kemalangan jalan raya";
+  if (/lemas|bot.*terbalik/i.test(c)) return "Lemas";
+  if (/banjir/i.test(c)) return "Banjir";
+  if (/jatuh dari tempat tinggi/i.test(c)) return "Jatuh dari tempat tinggi";
+  if (/\bjatuh\b/i.test(c)) return "Jatuh";
+  if (/komplikasi selepas pembedahan|komplikasi pembedahan/i.test(c)) return "Komplikasi pembedahan";
+  if (/kanser/i.test(c)) return "Kanser";
+  if (/buah pinggang/i.test(c)) return "Kegagalan buah pinggang";
+  if (/kencing manis|diabetes/i.test(c)) return "Komplikasi kencing manis";
+  if (/penyakit jantung/i.test(c)) return "Penyakit jantung";
+  if (/darah tinggi/i.test(c)) return "Komplikasi darah tinggi";
+  if (/dengan tenang|sangat lanjut/i.test(c)) return "Meninggal dengan tenang";
+  if (/sakit lama|sakit berpanjangan/i.test(c)) return "Sakit berpanjangan";
+  if (age>=65) return "Kesihatan merosot pada usia tua";
+  if (age>=50) return "Kesihatan makin merosot";
+  if (age>=18) return "Kesihatan merosot teruk";
+  return "Meninggal pada usia muda";
+}
+function storedDeathCauseInvalid(g:Pick<Game,"age"|"deathCause">):boolean {
+  const c = String(g.deathCause||"").trim();
+  if (!c || /sifar|jatuh ke|statistik|skor|rawak/i.test(c)) return true;
+  if (/usia tua|sangat lanjut/i.test(c) && g.age<55) return true;
+  if (/dengan tenang/i.test(c) && g.age<70) return true;
+  return false;
+}
+function humanDeathCause(g:Game):string {
+  /* ayat tersimpan dipakai apa adanya — kad, log dan ringkasan sama */
+  if (storedDeathCauseInvalid(g)) return humanDeathCauseForAge(g.age);
+  return naturalText(String(g.deathCause).trim());
+}
+function deathCauseShort(g:Game):string {
+  const stored = String(g.deathCauseShort||"").trim();
+  if (stored && !storedDeathCauseInvalid(g)) return stored;
+  return deathShortFromLong(humanDeathCause(g), g.age);
+}
+/* Ayat log/flag pasal watak sendiri sahaja — penyakit Mak/Ayah/kawan
+   tidak dijadikan diagnosis watak. */
+function ownRecordSentences(g:Game):string[] {
+  const out:string[] = [];
+  for (const e of g.timeline||[]){
+    for (const s of String(e.text||"").split(/(?<=[.!?])\s+/)){
+      if (/\b(Mak|Ayah|kawan|pasangan|jiran|anak kau|sepupu|datuk|nenek)\b/i.test(s)
+          && !/\bkau\b/i.test(s)) continue;
+      out.push(s);
+    }
+  }
+  out.push(Object.entries(g.flags||{}).map(([k,v])=>`${k} ${v}`).join(" "));
+  out.push((g.interests||[]).join(" "));
+  return out;
+}
+function recordedChronicCauses(g:Game):DeathCausePick[] {
+  const text = ownRecordSentences(g).join(" ");
+  const defs:[RegExp,DeathCausePick][] = [
+    [/kanser/i,{kind:"kanser",short:"Kanser",
+      long:"Kanser yang lama dirawatnya akhirnya tidak dapat dikawal lagi, dan dia meninggal dunia tahun ni."}],
+    [/buah pinggang/i,{kind:"buah-pinggang",short:"Kegagalan buah pinggang",
+      long:"Kegagalan buah pinggang yang lama dihidapnya akhirnya meragut nyawanya tahun ni."}],
+    [/kencing manis|diabetes/i,{kind:"kencing-manis",short:"Komplikasi kencing manis",
+      long:"Komplikasi kencing manis yang lama dihidapnya makin teruk, dan tahun ni badannya tidak mampu bertahan lagi."}],
+    [/penyakit jantung|jantung lemah/i,{kind:"jantung-kronik",short:"Penyakit jantung",
+      long:"Penyakit jantung yang lama dihidapnya akhirnya meragut nyawanya tahun ni."}],
+    [/darah tinggi/i,{kind:"darah-tinggi",short:"Komplikasi darah tinggi",
+      long:"Komplikasi darah tinggi yang lama dihidapnya akhirnya meragut nyawanya tahun ni."}],
+    [/asma|penyakit paru-paru/i,{kind:"paru-paru-kronik",short:"Penyakit paru-paru",
+      long:"Penyakit paru-paru yang lama dihidapnya makin teruk, dan tahun ni dia tidak sempat pulih."}],
+  ];
+  return defs.filter(([re])=>re.test(text)).map(([,p])=>p);
+}
+function deathRiskFactorMult(g:Game):number {
+  const text = ownRecordSentences(g).join(" ");
+  let m = 1;
+  if (/merokok|rokok/i.test(text)) m += 0.5;
+  if (/mabuk|alkohol|arak/i.test(text)) m += 0.35;
+  if (/obesiti|berat badan naik|berat naik/i.test(text)) m += 0.35;
+  if (/darah tinggi|kencing manis|diabetes|penyakit jantung/i.test(text)) m += 0.5;
+  if (Number(g.flags?.kerja_keras||0)>=3) m += 0.3; /* tekanan kerja melampau */
+  const familyText = (g.timeline||[]).map(e=>e.text).join(" ");
+  if (/(Mak|Ayah)[^.]{0,60}(jantung|strok)/i.test(familyText)) m += 0.35;
+  return Math.min(2.6,m);
+}
+function workRiskLevel(title:string|null|undefined):"tinggi"|"sederhana"|null {
+  const t = String(title||"");
+  if (/rider|penghantar|pemandu|nelayan|petani|kilang|mekanik|pendawai|juruteknik|pembinaan|gudang|tentera|polis/i.test(t))
+    return "tinggi";
+  if (/chef|pengawal|jururawat|doktor|pembantu dapur|pembersihan/i.test(t)) return "sederhana";
+  return null; /* pejabat/guru/peguam dll: tiada kemalangan tempat kerja berat */
+}
+function roadDeathPick(g:Game):DeathCausePick {
+  const job = g.retired ? "" : String(g.job?.title||"");
+  if (/rider|penghantar/i.test(job))
+    return {kind:"jalan",short:"Kemalangan motosikal",
+      long:"Kemalangan motosikal dalam perjalanan pulang kerja meragut nyawanya tahun ni."};
+  if (/pemandu/i.test(job))
+    return {kind:"jalan",short:"Kemalangan jalan raya",
+      long:"Kemalangan jalan raya semasa dia memandu untuk kerja meragut nyawanya tahun ni."};
+  if (g.flags?.ada_motor || g.flags?.lesen_motor || g.flags?.lesen_b || g.flags?.lesen_b_penuh)
+    return {kind:"jalan",short:"Kemalangan motosikal",
+      long:"Kemalangan motosikal dalam perjalanan pulang meragut nyawanya tahun ni."};
+  if (g.flags?.ada_kereta || g.flags?.lesen_kereta || g.flags?.lesen_d)
+    return {kind:"jalan",short:"Kemalangan jalan raya",
+      long:"Kemalangan jalan raya semasa dia memandu pulang meragut nyawanya tahun ni."};
+  /* tidak memandu/menunggang: penumpang atau pejalan kaki sahaja */
+  if (g.age<13)
+    return {kind:"jalan",short:"Kemalangan jalan raya",
+      long:"Dia dilanggar kenderaan semasa melintas jalan berhampiran rumah dan tidak sempat diselamatkan."};
+  return {kind:"jalan",short:"Kemalangan jalan raya",
+    long:"Dia terlibat dalam kemalangan jalan raya sebagai penumpang dan tidak sempat diselamatkan."};
+}
+function workDeathPick(g:Game):DeathCausePick {
+  const t = String(g.job?.title||"");
+  const long = /kilang/i.test(t) ? "Kemalangan di tempat kerja di kilang meragut nyawanya tahun ni."
+    : /nelayan/i.test(t) ? "Kemalangan semasa bekerja di laut meragut nyawanya tahun ni."
+    : /petani/i.test(t) ? "Kemalangan semasa bekerja di kebun meragut nyawanya tahun ni."
+    : /mekanik|bengkel/i.test(t) ? "Kemalangan di tempat kerja di bengkel meragut nyawanya tahun ni."
+    : /pendawai|elektrik/i.test(t) ? "Kemalangan semasa kerja pendawaian elektrik meragut nyawanya tahun ni."
+    : /juruteknik|pembinaan/i.test(t) ? "Dia jatuh dari tempat tinggi semasa bekerja dan kecederaannya terlalu berat untuk pulih."
+    : "Kemalangan di tempat kerja meragut nyawanya tahun ni.";
+  return {kind:"kerja",short:long.includes("jatuh dari")?"Jatuh dari tempat tinggi":"Kemalangan tempat kerja",long};
+}
+function waterContextOf(g:Game):"nelayan"|"memancing"|"berenang"|"bot"|null {
+  const job = g.retired ? "" : String(g.job?.title||"");
+  if (/nelayan/i.test(job)) return "nelayan";
+  const text = ownRecordSentences(g).join(" ");
+  if (/memancing/i.test(text)) return "memancing";
+  if (/berenang|kolam renang/i.test(text)) return "berenang";
+  if (/\bbot\b|perahu|jeti/i.test(text)) return "bot";
+  return null;
+}
+function floodContextOf(g:Game):boolean {
+  const w:any = g.worldState;
+  return !!(w?.floodThisYear
+    || (w?.activeEvents||[]).some((e:any)=>e.defId==="banjir"));
+}
+/* Risiko tahunan mati mengejut/kemalangan — kecil dan berkonteks.
+   Orang muda sihat: serangan jantung sangat jarang. Rider/pemandu
+   ada peluang jalan yang munasabah; pejabat tiada risiko kerja berat;
+   lemas hanya ada konteks air/banjir; jatuh maut warga emas/ketinggian. */
+function playerDeathRisks(g:Game):(DeathCausePick&{prob:number})[] {
+  const risks:(DeathCausePick&{prob:number})[] = [];
+  const health = g.stats.kesihatan;
+  const job = g.retired ? "" : String(g.job?.title||"");
+  if (g.age>=7){
+    const roadProb = /rider|penghantar/i.test(job) ? 0.0009
+      : /pemandu/i.test(job) ? 0.0005
+      : (g.flags?.ada_motor||g.flags?.lesen_motor) ? (g.age>=70?0.00015:0.00035)
+      : (g.flags?.ada_kereta||g.flags?.lesen_kereta) ? (g.age>=75?0.00008:0.00018)
+      : g.age<13 ? 0.00002 : 0.000035;
+    risks.push({...roadDeathPick(g),prob:roadProb});
+  }
+  const wr = g.retired ? null : workRiskLevel(job);
+  if (wr && !/rider|penghantar|pemandu/i.test(job))
+    risks.push({...workDeathPick(g),prob:wr==="tinggi"?0.00035:0.00006});
+  if (floodContextOf(g))
+    risks.push({kind:"banjir",short:"Banjir",prob:0.0006,
+      long:"Air banjir naik terlalu cepat di kawasan rumahnya dan dia tidak sempat keluar ke tempat selamat."});
+  else {
+    const water = waterContextOf(g);
+    if (water) risks.push({kind:"lemas",short:"Lemas",
+      prob:water==="nelayan"?0.0003:0.00012,
+      long:water==="nelayan" ? "Botnya terbalik di laut dan dia lemas sebelum bantuan sempat sampai."
+        : water==="memancing" ? "Dia lemas semasa memancing di sungai dan tidak sempat diselamatkan."
+        : water==="berenang" ? "Dia lemas semasa berenang dan tidak sempat diselamatkan."
+        : "Dia lemas apabila perahu yang dinaikinya terbalik dan tidak sempat diselamatkan."});
+  }
+  if (g.age>=65)
+    risks.push({kind:"jatuh",short:"Jatuh",
+      prob:g.age>=85?0.0012:g.age>=75?0.0006:0.00025,
+      long:"Dia jatuh di rumah dan kecederaannya terlalu berat untuk pulih."});
+  if (g.age>=18){
+    const base = g.age<35 ? 0.00002 : g.age<50 ? 0.00012 : g.age<65 ? 0.00045
+      : g.age<80 ? 0.001 : 0.0016;
+    const prob = base*deathRiskFactorMult(g)*(health<40?1.8:health>75?0.6:1);
+    risks.push({kind:"jantung-mengejut",short:"Serangan jantung mengejut",prob,
+      long:"Serangan jantung mengejut di rumah meragut nyawanya sebelum bantuan sempat sampai."});
+  }
+  return risks;
+}
+function weightedDeathPick(pool:(DeathCausePick&{weight:number})[], rng:()=>number):DeathCausePick {
+  const usable = pool.filter(p=>p.weight>0);
+  let roll = rng()*usable.reduce((s,p)=>s+p.weight,0);
+  for (const p of usable){ roll-=p.weight; if (roll<=0) return p; }
+  return usable[usable.length-1];
+}
+/* Kematian kerana kesihatan jatuh / usia tua: penyakit dan kemerosotan
+   dominan. Kemalangan hanya jika kejadian tahun itu/pilihan itu sendiri
+   memang kemalangan — bukan tiba-tiba tanpa kejadian. */
+function pickIllnessDeathCause(g:Game, rng:()=>number, eventText=""):DeathCausePick {
+  const ev = String(eventText||"");
+  if (/kemalangan motosikal|motor.*(langgar|terbabas|jatuh)/i.test(ev)) return roadDeathPick(g);
+  if (/kemalangan jalan|dilanggar|melintas jalan/i.test(ev)) return roadDeathPick(g);
+  if (/lemas|tenggelam|bot terbalik|perahu terbalik/i.test(ev))
+    return {kind:"lemas",short:"Lemas",long:"Dia lemas dan tidak sempat diselamatkan walaupun orang sekeliling cuba membantu."};
+  if (/banjir/i.test(ev) && floodContextOf(g))
+    return {kind:"banjir",short:"Banjir",long:"Air banjir naik terlalu cepat di kawasan rumahnya dan dia tidak sempat keluar ke tempat selamat."};
+  if (/jatuh dari|jatuh.*tempat tinggi/i.test(ev))
+    return {kind:"jatuh",short:"Jatuh dari tempat tinggi",long:"Dia jatuh dari tempat tinggi dan kecederaannya terlalu berat untuk pulih."};
+  if (/kemalangan.*tempat kerja|kemalangan di (kilang|bengkel)/i.test(ev) && workRiskLevel(g.job?.title))
+    return workDeathPick(g);
+  if (/pembedahan|operate/i.test(ev))
+    return {kind:"pembedahan",short:"Komplikasi pembedahan",
+      long:"Komplikasi selepas pembedahan membuatkan keadaannya merosot dan dia tidak sempat pulih."};
+  if (g.age>=103)
+    return {kind:"tenang",short:"Meninggal dengan tenang",
+      long:"Meninggal dunia dengan tenang pada usia yang sangat lanjut."};
+  const health = g.stats.kesihatan;
+  const riskMult = deathRiskFactorMult(g);
+  const surgeryRecent = (g.timeline||[]).some(e=>e.age>=g.age-1
+    && /pembedahan|operate/i.test(e.text));
+  const pool:(DeathCausePick&{weight:number})[] = [
+    {kind:"usia-tua",short:g.age>=65?"Kesihatan merosot pada usia tua":"Kesihatan makin merosot",
+      long:humanDeathCauseForAge(g.age),
+      weight:g.age>=85?58:g.age>=75?52:g.age>=65?36:g.age>=50?12:0},
+    {kind:"sakit-lama",short:"Sakit berpanjangan",
+      long:g.age<18
+        ? "Sakit yang dialaminya makin teruk, dan dia meninggal dunia pada usia yang masih muda."
+        : "Kesihatannya makin lemah selepas sakit lama, dan tahun ni badannya akhirnya tidak mampu bertahan lagi.",
+      weight:health<25?30:18},
+    {kind:"paru-paru",short:"Jangkitan paru-paru",
+      long:"Jangkitan paru-paru yang dialaminya makin teruk dan akhirnya badannya tidak mampu bertahan.",
+      weight:(g.age>=65?14:g.age>=50?7:3)*(health<40?1.5:1)},
+    {kind:"strok",short:"Strok",
+      long:"Dia kena strok dan tidak sempat pulih walaupun dibawa ke hospital.",
+      weight:(g.age>=65?10:g.age>=50?6:g.age>=35?2:0.3)*riskMult},
+    {kind:"jantung-mengejut",short:"Serangan jantung mengejut",
+      long:"Serangan jantung mengejut di rumah meragut nyawanya sebelum bantuan sempat sampai.",
+      weight:(g.age>=65?9:g.age>=50?7:g.age>=35?3:g.age>=18?0.6:0.1)*riskMult*(health>75&&g.age<35?0.4:1)},
+    ...(g.age>=75?[{kind:"jatuh",short:"Jatuh",
+      long:"Dia jatuh di rumah dan kecederaannya terlalu berat untuk pulih.",weight:5}]
+      :g.age>=65?[{kind:"jatuh",short:"Jatuh",
+      long:"Dia jatuh di rumah dan kecederaannya terlalu berat untuk pulih.",weight:2}]:[]),
+    ...(surgeryRecent?[{kind:"pembedahan",short:"Komplikasi pembedahan",
+      long:"Komplikasi selepas pembedahan membuatkan keadaannya merosot dan dia tidak sempat pulih.",weight:9}]:[]),
+    ...recordedChronicCauses(g).map(p=>({...p,weight:16})),
+  ];
+  return weightedDeathPick(pool,rng);
+}
+function pickAnnualSuddenDeath(g:Game, rng:()=>number):DeathCausePick|null {
+  for (const r of playerDeathRisks(g)) if (rng()<r.prob) return r;
+  return null;
+}
+/* NPC penting: punca ikut umur/kesihatan/kerja, disimpan pada rekod. */
+function npcDeathCauseFor(age:number, health:number, job:string|null, rng:()=>number):string {
+  const wr = age<65 ? workRiskLevel(job) : null;
+  const pool:(DeathCausePick&{weight:number})[] = [
+    {kind:"usia-tua",short:"",long:humanDeathCauseForAge(age),
+      weight:age>=85?58:age>=75?52:age>=65?36:age>=50?12:0},
+    {kind:"sakit-lama",short:"",
+      long:age<18 ? "Sakit yang dialaminya makin teruk, dan dia meninggal dunia pada usia yang masih muda."
+        : "Kesihatannya makin lemah selepas sakit lama, dan tahun ni badannya akhirnya tidak mampu bertahan lagi.",
+      weight:health<25?30:18},
+    {kind:"paru-paru",short:"",
+      long:"Jangkitan paru-paru yang dialaminya makin teruk dan akhirnya badannya tidak mampu bertahan.",
+      weight:age>=65?14:age>=50?7:3},
+    {kind:"strok",short:"",
+      long:"Dia kena strok dan tidak sempat pulih walaupun dibawa ke hospital.",
+      weight:age>=65?10:age>=50?6:age>=35?2:0.3},
+    {kind:"jantung-mengejut",short:"",
+      long:"Serangan jantung mengejut di rumah meragut nyawanya sebelum bantuan sempat sampai.",
+      weight:age>=65?9:age>=50?7:age>=35?3:age>=18?0.6:0.1},
+    ...(age>=75?[{kind:"jatuh",short:"",
+      long:"Dia jatuh di rumah dan kecederaannya terlalu berat untuk pulih.",weight:5}]:[]),
+    ...(/rider|penghantar/i.test(String(job||""))&&age<65
+      ? [{kind:"jalan",short:"",
+          long:"Kemalangan motosikal dalam perjalanan pulang kerja meragut nyawanya tahun ni.",weight:2}]
+      : age>=13&&age<=60
+      ? [{kind:"jalan",short:"",
+          long:"Dia terlibat dalam kemalangan jalan raya sebagai penumpang dan tidak sempat diselamatkan.",weight:0.5}]
+      : []),
+    ...(wr&&!/rider|penghantar/i.test(String(job||""))
+      ? [{kind:"kerja",short:"",
+          long:"Kemalangan di tempat kerja meragut nyawanya tahun ni.",
+          weight:wr==="tinggi"?1.5:0.4}] : []),
+  ];
+  return weightedDeathPick(pool,rng).long;
+}
+/* Satu-satunya tempat watak pemain ditanda meninggal: punca + label
+   pendek + nilai tertinggi disimpan, log terakhir ayat yang sama. */
+function finalizePlayerDeath(g:Game, pick:DeathCausePick):Game {
+  g.dead = true; g.pending = null;
+  g.deathCause = pick.long;
+  g.deathCauseShort = pick.short || deathShortFromLong(pick.long,g.age);
+  const peak = updatePeakNetWorth(g);
+  addLog(g,`Umur ${g.age} · Pengakhiran`,
+    `${pick.long} Hidup ${g.name} tamat pada umur ${g.age}. Nilai Bersih Tertinggi sepanjang hidupnya ialah ${rm(peak)}.`,"sistem");
+  return g;
+}
+/* Migrasi simpanan lama: punca munasabah dikekalkan apa adanya
+   (cth Muhammad Amir umur 76 kesihatan merosot pada usia tua);
+   kosong/jelas tidak logik sahaja ditetapkan sekali lalu disimpan.
+   Nilai tertinggi lama tiada rekod → nilai bersih akhir jadi lantai. */
+function normalizeDeathRecord(g:Game){
+  updatePeakNetWorth(g);
+  if (!g.dead) return;
+  if (storedDeathCauseInvalid(g)){
+    const pick = g.age>=103
+      ? {kind:"tenang",short:"Meninggal dengan tenang",
+          long:"Meninggal dunia dengan tenang pada usia yang sangat lanjut."}
+      : {kind:"usia-tua",short:deathShortFromLong(humanDeathCauseForAge(g.age),g.age),
+          long:humanDeathCauseForAge(g.age)};
+    g.deathCause = pick.long; g.deathCauseShort = pick.short;
+  } else if (!String(g.deathCauseShort||"").trim()){
+    g.deathCauseShort = deathShortFromLong(String(g.deathCause),g.age);
+  }
+  const peak = peakNetWorthOf(g);
+  const entry = (g.timeline||[]).find(e=>/Pengakhiran/.test(e.title||"")
+    || new RegExp(`Hidup .* tamat pada umur ${g.age}`).test(e.text||""));
+  if (entry && !/Nilai Bersih Tertinggi/.test(entry.text))
+    entry.text = `${entry.text.trim()} Nilai Bersih Tertinggi sepanjang hidupnya ialah ${rm(peak)}.`;
+}
+function lifeYearsLabel(g:Game):string {
+  const by = Number.isFinite(Number(g.birthYear)) && Number(g.birthYear)>1800
+    ? Math.floor(Number(g.birthYear)) : new Date().getFullYear()-g.age;
+  return `${by} – ${by+g.age}`;
+}
+/* Status kerja akhir ikut data sebenar: dah pencen jangan tulis
+   seolah-olah masih bekerja; masih bekerja pada usia tua kekalkan. */
+function finalWorkLabel(g:Game):string {
+  const last = g.lastJob || g.job?.title || "";
+  if (g.retired || g.status==="Bersara" || g.status==="Pencen")
+    return last ? `Pencen, bekas ${last}` : "Pencen";
+  if (g.job) return g.age>=60 ? `${g.job.title} — masih bekerja pada umur ${g.age}` : g.job.title;
+  if (g.studying) return `Pelajar ${g.studying.label}`;
+  if (g.age<3) return "Bayi";
+  if (g.age<7) return "Tadika";
+  if (g.age<13) return "Sekolah Rendah";
+  if (g.age<=17) return "Sekolah Menengah";
+  if (last) return `Bekas ${last}`;
+  return "Kerja sambilan / gig";
+}
+function spouseNpcOf(g:Game):Character|null {
+  return (g.npcs||[]).find(n=>n.id===g.spouseId) || null;
+}
+function legacyText(g:Game):string {
+  const parts:string[] = [];
+  const spouse = spouseNpcOf(g);
+  if ((g.childrenCount||0)>0)
+    parts.push(`Dia meninggalkan ${g.childrenCount} orang anak${spouse&&spouse.alive?` dan pasangannya, ${firstNameOf(spouse.name)}`:""} yang membesar dengan cerita-cerita dia.`);
+  else if (spouse && spouse.alive)
+    parts.push(`Pasangannya, ${firstNameOf(spouse.name)}, ialah orang yang paling rapat dalam hidupnya.`);
+  if (g.flags.arc_hutang_tamat)
+    parts.push("Hutang lama dengan kawan rapatnya akhirnya selesai dengan baik, dan persahabatan itu kekal sampai ke hujung hidupnya.");
+  else if (g.friendMet && g.friend.alive && g.friend.closeness>=60)
+    parts.push(`${g.friendShort} kekal jadi kawan rapatnya sejak kecil sampai ke akhir.`);
+  if (g.flags.ada_bisnes) parts.push("Perniagaan kecil yang dia bina sendiri pernah jadi sumber rezeki orang sekelilingnya.");
+  else if (g.flags.ada_rumah) parts.push(`Rumah sendiri di ${g.state} ialah antara hasil kerja kerasnya yang paling dia banggakan.`);
+  if (!parts.length && (g.qualification==="Ijazah"||g.qualification==="Diploma"))
+    parts.push(`Dia tamat belajar sampai ${g.qualification}, sesuatu yang dia usahakan sendiri bertahun-tahun.`);
+  if (!parts.length)
+    parts.push(`Yang tinggal ialah cerita hidupnya di ${g.state} dan orang-orang yang pernah rapat dengannya.`);
+  return parts.slice(0,2).join(" ");
+}
+function lastMomentText(g:Game):string {
+  const cause = humanDeathCause(g);
+  const spouse = spouseNpcOf(g);
+  const dekat = (g.childrenCount||0)>0 && spouse&&spouse.alive
+    ? " Anak-anaknya dan pasangannya ialah orang yang paling rapat dalam hidupnya."
+    : (g.childrenCount||0)>0 ? " Anak-anaknya ialah orang yang paling rapat dalam hidupnya."
+    : spouse&&spouse.alive ? ` Pasangannya, ${firstNameOf(spouse.name)}, ialah orang yang paling rapat dalam hidupnya.`
+    : g.mother.alive||g.father.alive
+      ? ` ${g.mother.alive&&g.father.alive?"Mak dan Ayah":g.mother.alive?"Mak":"Ayah"} masih ada untuk meratapi pemergiannya.`
+    : g.friendMet&&g.friend.alive&&g.friend.closeness>=55
+      ? ` ${g.friendShort}, kawan rapatnya sejak kecil, antara yang paling terasa kehilangan dia.` : "";
+  const tenang = g.stats.kebahagiaan>=70
+    ? " Walaupun badan makin lemah, dia masih nampak tenang dan banyak senyum sampai ke hujungnya." : "";
+  if (g.age<18)
+    return `Hidupnya di ${g.state} baru sahaja bermula, penuh dengan rutin sekolah dan orang rumah yang sayangkan dia. ${cause}${dekat}`;
+  if (g.retired || g.status==="Bersara" || g.status==="Pencen")
+    return `Tahun-tahun terakhirnya di ${g.state} berjalan perlahan — rutin pencen yang dia susun sendiri, orang sekeliling yang dah lama kenal, dan hari-hari yang tak lagi dikejar masa. ${cause}${tenang}${dekat}`;
+  if (g.job)
+    return `Dia masih bekerja sebagai ${g.job.title} di ${g.state} sampai ke tahun terakhirnya, menjalani rutin yang sama macam bertahun-tahun sebelum ni. ${cause}${tenang}${dekat}`;
+  if (g.studying)
+    return `Dia masih belajar di ${g.state} dan tengah membina masa depan yang dia rancangkan. ${cause}${dekat}`;
+  return `Hari-harinya di ${g.state} diisi dengan kerja sambilan dan urusan hidup yang biasa-biasa sahaja, macam kebanyakan orang. ${cause}${tenang}${dekat}`;
+}
 function lifeTitle(g:Game):string {
   const wealth = g.cash + g.kwsp - g.ptptn;
   if (wealth>=500000) return "Jutawan Senyap";
   if (g.family==="B40" && wealth>=150000) return "Berjaya Dari Bawah";
-  if ((g.mother.closeness>=70||!g.mother.alive) && (g.father.closeness>=65||!g.father.alive)) return "Anak Keluarga";
+  /* keluarga dominan mesti ada bukti rapat sebenar — ibu bapa yang
+     dah lama meninggal bukan bukti, dan gelaran ikut peringkat umur */
+  const familyDominant = (g.childrenCount||0)>0 || g.everMarried
+    || g.mother.closeness>=72 || g.father.closeness>=68;
+  if (familyDominant) {
+    if (g.age>=60) return "Tiang Keluarga";
+    if (g.age>=40) return "Tonggak Keluarga";
+    if (g.age>=25) return "Anak yang Berbakti";
+    return "Anak Keluarga";
+  }
+  if (g.stats.reputasi>=78 && g.age>=40) return "Dihormati Orang Sekeliling";
   if (g.stats.kebahagiaan>=72) return "Hidup Tenang";
   return "Hidup Penuh Cerita";
 }
@@ -5837,14 +8645,16 @@ const FLAG_LABELS: Record<string,string> = {
   pinjaman_umur19:"Keputusan pinjaman kawan", jumlah_pinjaman:"Jumlah pinjaman (RM)",
   tanya_dulu_umur19:"Tanya dulu sebelum pinjam", cara_ungkit_umur21:"Cara ungkit hutang",
   hasil_hutang_umur22:"Hasil hutang", susulan_tolak_umur21:"Susulan penolakan pinjaman",
-  callback_umur29:"Callback 10 tahun", penutup_arc_umur35:"Penutup arc kawan",
-  arc_hutang_tamat:"Arc hutang tamat", bayaran_diterima:"Bayaran hutang diterima",
+  callback_umur29:"Kawan lama hubungi semula", penutup_arc_umur35:"Penutup kisah kawan",
+  arc_hutang_tamat:"Hutang kawan lama selesai", bayaran_diterima:"Bayaran hutang diterima",
   spm_score:"Skor SPM", spm_grade:"Kategori SPM", spm_kategori:"Kategori SPM",
   spm_sijil:"Sijil SPM", spm_kredit:"Kredit SPM", spm_percubaan:"Percubaan SPM",
   laluan_selepas_spm:"Laluan selepas SPM", permohonan:"Permohonan terakhir",
   tawaran_terakhir:"Keputusan tawaran terakhir", ditolak_tahun_ini:"Ditolak tahun ini",
-  spm_a:"Bilangan A SPM", spm_subjek:"Subjek SPM (JSON)",
+  spm_a:"Bilangan A SPM", spm_subjek:"Subjek SPM",
   lesen_motor:"Lesen motor", lesen_kereta:"Lesen kereta",
+  lesen_motor_tak_perlu:"Tak perlu lesen motor", lesen_kereta_tak_perlu:"Tak perlu lesen kereta",
+  lesen_motor_tangguh_umur:"Umur tangguh lesen motor", lesen_kereta_tangguh_umur:"Umur tangguh lesen kereta",
   pernah_kena_skim:"Pernah kena skim pelaburan", anak_berbakti:"Anak berbakti",
   pernah_naik_pangkat:"Pernah naik pangkat", ada_rumah:"Ada rumah sendiri", simpan_deposit:"Menyimpan deposit rumah",
   kerja_keras:"Kali aktiviti Kerja Keras", trial_belajar:"Belajar masa trial SPM",
@@ -5854,6 +8664,8 @@ const FLAG_LABELS: Record<string,string> = {
   tawaran_kerja_jawatan:"Tawaran kerja terakhir", tawaran_kerja_gaji:"Gaji tawaran terakhir (RM/tahun)",
   nama_pasangan:"Nama pasangan", pasangan_tolak_tahun:"Tahun tolak pasangan", anak_tangguh_tahun:"Tahun tangguh anak",
   ada_bisnes:"Ada perniagaan", pelaburan:"Pelaburan mudah (RM)", bankrap:"Pernah muflis", ada_kereta:"Ada kereta", ada_motor:"Ada motor",
+  saat_terakhir_dilihat_v2:"Kad Saat Terakhir versi lama telah dilihat",
+  saat_terakhir_roh_dilihat_v3:"Kad Saat Terakhir telah dilihat",
 };
 const SCHEDULE_LABELS: Record<string,string> = {
   spm:"Keputusan SPM", laluan:"Mohon laluan selepas SPM", tawaran:"Keputusan tawaran",
@@ -6083,8 +8895,8 @@ function runLogicTests(current:Game):LogicTest[] {
       if(!g.lastFinanceSummary) vSummary++;
       else { if(g.lastFinanceSummary.totalExpenses<=0) vBelanja++;
         if(!reconcileOk(g)) vRecon++; }
-      if(g.age<=12 && g.cash>800) vBelanja++;
-      if(g.age<=17 && g.cash>4000) vBelanja++;
+      if(g.age<=12 && g.cash>2600) vBelanja++;
+      if(g.age<=17 && g.cash>8000) vBelanja++;
     }
   }
   { /* dewasa bekerja & gig & pelajar: belanja asas >0 dan reconcile */
@@ -6187,6 +8999,426 @@ function runLogicTests(current:Game):LogicTest[] {
     tests.push({name:"Boot/migrasi save lama: tiada audit/ribuan NPC, hidup tidak direset",
       violations:vBoot, detail:`migrateSave ${ms}ms · rekod NPC ${loaded.npcs.length} · Tier C agregat ±${loaded.tierCCount}`});
   }
+  /* ===== Audit umur & kaitan cerita ===== */
+  { let v=0;
+    const ctxAt=(age:number):StoryCtx=>({age,state:"Sarawak",nameShort:"Watak",
+      friendShort:"Kawan",friendAlive:false,friendMet:false,motherAlive:true,fatherAlive:true,
+      spouseName:null,childCount:0,jobTitle:null,studying:false,retired:false,
+      interest:"Muzik",talent:"Muzik",personality:[],siblingName:null,health:80,happy:70});
+    const gigi=STORY_TEMPLATES.find(t=>t.text.includes("gigi susu kau mula longgar"));
+    if(!gigi) v++;
+    else { if(templateEligible(gigi,ctxAt(2))) v++;
+      if(!templateEligible(gigi,ctxAt(6))) v++;
+      if(!templateEligible(gigi,ctxAt(7))) v++; }
+    for(const age of [0,1,2]){
+      const bad=STORY_TEMPLATES.filter(t=>templateEligible(t,ctxAt(age))
+        &&(["kerja","cinta","teknologi","persahabatan","sekolah","anak"].includes(t.cat)
+          ||/mesej|telefon|lepak mamak|rakan sekerja|gigi susu.*cabut/i.test(t.text)));
+      v+=bad.length;
+      if(!STORY_TEMPLATES.some(t=>templateEligible(t,ctxAt(age)))) v++;
+    }
+    tests.push({name:"Template gigi susu eligible umur 2 / tiada template dewasa umur 0–2",
+      violations:v, detail:"gigi longgar 6–9 tahun; pool bayi ikut tangga perkembangan"});
+  }
+  { let v=0;
+    const ctxAt=(age:number):StoryCtx=>({age,state:"Sarawak",nameShort:"Watak",
+      friendShort:"Kawan",friendAlive:false,friendMet:false,motherAlive:true,fatherAlive:true,
+      spouseName:null,childCount:0,jobTitle:null,studying:false,retired:false,
+      interest:"Muzik",talent:"Muzik",personality:[],siblingName:null,health:80,happy:70});
+    const find=(s:string)=>STORY_TEMPLATES.find(t=>t.text.includes(s));
+    const onlyAt=(s:string,age:number)=>{
+      const t=find(s); if(!t){ v++; return; }
+      if(!templateEligible(t,ctxAt(age))) v++;
+      for(const a of [0,1,2,3,4,5,6]) if(a!==age&&templateEligible(t,ctxAt(a))) v++;
+    };
+    /* perkataan pertama: umur 1 sahaja, satu perkataan, tiada ayat/tanya */
+    onlyAt("Perkataan pertama kau",1);
+    const perkataan=find("Perkataan pertama kau");
+    if(perkataan&&/\bayat\b|\btanya\b/i.test(perkataan.text)) v++;
+    onlyAt("gabung dua perkataan",2);
+    onlyAt("Langkah pertama kau",1);
+    /* ayat pendek + tanya kenapa: umur 3 ke atas sahaja */
+    const ayatPendek=find("Ayat pendek tiga empat perkataan");
+    if(!ayatPendek) v++;
+    else { if(templateEligible(ayatPendek,ctxAt(2))) v++;
+      if(!templateEligible(ayatPendek,ctxAt(3))) v++;
+      if(!/kenapa/i.test(ayatPendek.text)) v++; }
+    /* gigi pertama tumbuh: 0–1 sahaja */
+    const gigiPertama=find("Gigi pertama kau");
+    if(!gigiPertama) v++;
+    else { if(!templateEligible(gigiPertama,ctxAt(0))) v++;
+      if(!templateEligible(gigiPertama,ctxAt(1))) v++;
+      if(templateEligible(gigiPertama,ctxAt(2))) v++; }
+    /* milestone umur 0 tidak muncul semula pada umur 2 */
+    for(const t of STORY_TEMPLATES.filter(t=>t.min===0&&t.max===0))
+      if(templateEligible(t,ctxAt(2))) v++;
+    for(const s of ["kenal suara dan muka","berguling, duduk, merangkak"]){
+      const t=find(s); if(!t||templateEligible(t,ctxAt(2))) v++; }
+    /* pool tepat-umur 0–5 tidak kosong */
+    for(const age of [0,1,2,3,4,5])
+      if(STORY_TEMPLATES.filter(t=>templateEligible(t,ctxAt(age))).length<3) v++;
+    /* kawan maghrib minimum 7, berani minimum 6 */
+    const maghrib=find("main sampai azan maghrib");
+    if(!maghrib||maghrib.min<7) v++;
+    const berani=find("naik basikal jauh sikit");
+    if(!berani||berani.min<6) v++;
+    /* nota gotong-royong generik dibuang pada umur 1 dan 5, semua laluan */
+    const gotong="Gotong-royong kawasan tahun ni meriah — longkang bersih, jiran yang lama tak bertegur pun duduk makan semeja.";
+    for(const age of [1,5]){
+      if(worldNoteForPlayer(age,gotong)) v++;
+      if(annualNoteForAge(age,gotong)) v++;
+      if(cleanSavedTimelineText(age,gotong)) v++;
+    }
+    if(worldNoteForPlayer(10,gotong)) v++; /* 7–12 generik pun dibuang */
+    if(!annualNoteForAge(10,"Kau tolong kutip sampah dengan Mak masa gotong-royong kawasan.")) v++;
+    /* simpanan lama umur 1: ayat bug dibetulkan, gotong-royong dibuang */
+    const lama=cleanSavedTimelineText(1,
+      "Perkataan pertama kau keluar tahun ni, dan orang rumah ulang ayat tu berkali-kali macam lagu. Lepas tu kau mula tunjuk semua benda dan tanya dengan bunyi sendiri. "+gotong);
+    if(!/satu perkataan je/.test(lama)) v++;
+    if(/ulang ayat tu|tanya dengan bunyi sendiri|gotong-royong|longkang/i.test(lama)) v++;
+    tests.push({name:"Tangga perkembangan 0–6 melompat peringkat / nota gotong-royong pada bayi",
+      violations:v, detail:"perkataan pertama=1, gabung dua perkataan=2, ayat pendek+kenapa=3+, gigi pertama 0–1, langkah pertama=1, gotong-royong generik dibuang umur 1 & 5"});
+  }
+  { let v=0; const g=simBase(); g.age=5; g.friendMet=false;
+    const jiran=makeCharacter(mulberry32(5),{name:"Jiran Jauh",age:60,relationToPlayer:"Jiran",
+      tier:"B",closeness:20,trust:40});
+    const datuk=makeCharacter(mulberry32(6),{name:"Datuk Rapat",age:70,relationToPlayer:"Datuk/Nenek",
+      tier:"A",closeness:75,trust:80});
+    if(npcNoteRelevant(g,jiran)) v++;
+    if(!npcNoteRelevant(g,datuk)) v++;
+    const g10=simBase(); g10.age=10;
+    if(npcNoteRelevant(g10,jiran)) v++;
+    /* kematian: orang asing/komuniti tidak diceritakan, datuk rapat ya */
+    const jiranMati={...jiran,alive:false,deathAge:60,closeness:90};
+    if(npcNoteRelevant(g10,jiranMati)) v++;
+    if(npcDeathNoteRelevant(g10,jiranMati)) v++;
+    const datukMati={...datuk,alive:false,deathAge:70};
+    if(!npcDeathNoteRelevant(g10,datukMati)) v++;
+    const kawanMati=makeCharacter(mulberry32(9),{name:"Kawan Sekolah Rapat",age:10,
+      relationToPlayer:"Kawan sekolah",tier:"B",closeness:85,trust:85});
+    kawanMati.alive=false; kawanMati.deathAge=10; kawanMati.metAge=7;
+    if(!npcDeathNoteRelevant(g10,kawanMati)) v++;
+    const samaNama={...datukMati,name:g10.name};
+    if(npcDeathNoteRelevant(g10,samaNama)) v++;
+    if(annualNoteForAge(5,"Jais mula berkebun dan hantar gambar pokok dia.")) v++;
+    /* nama penuh kosong tanpa hubungan mesti dibuang pada semua umur */
+    if(annualNoteForAge(10,"Muhammad Faiz bin Zakaria meninggal dunia pada umur 60.")) v++;
+    if(annualNoteForAge(40,"Muhammad Faiz bin Zakaria meninggal dunia pada umur 60.")) v++;
+    if(!annualNoteForAge(10,"Datuk/Nenek kau, Datuk Rapat, meninggal dunia pada umur 70.")) v++;
+    /* frasa abstrak sistem: bawah 18 langsung tiada, dewasa pun label dibuang */
+    for(const age of [4,5,10,17])
+      for(const note of ["Fokus kawasan tahun ni: subsidi dan harga barang.",
+          "Subsidi naik tahun ni.","Polisi baharu diumumkan.","Ekonomi kawasan perlahan.",
+          "Politik tempatan berubah."])
+        if(worldNoteForPlayer(age,note)||annualNoteForAge(age,note)) v++;
+    if(worldNoteForPlayer(30,"Fokus kawasan tahun ni: subsidi dan harga barang.",
+        {job:true,renting:true})) v++;
+    if(!worldNoteForPlayer(30,"Harga barang dapur naik terasa masa kau beli keperluan rumah bulan ni.",
+        {job:true,renting:true})) v++;
+    /* banjir generik negeri untuk kanak-kanak dibuang; versi rutin kekal */
+    if(worldNoteForPlayer(4,"Banjir kilat di Sarawak. Jalan bertakung dan kedai tutup awal.")) v++;
+    if(annualNoteForAge(4,"Banjir kilat di Sarawak. Jalan bertakung dan kedai tutup awal.")) v++;
+    const g4=simBase(); g4.age=4; g4.state="Sarawak";
+    const banjirKonkrit=concreteWorldNoteForPlayer(g4,
+      "Banjir kilat di Sarawak. Jalan bertakung dan kedai tutup awal.");
+    if(!banjirKonkrit||!/tadika/.test(banjirKonkrit)) v++;
+    tests.push({name:"Ayat dunia abstrak / banjir generik / kematian orang asing masuk log",
+      violations:v, detail:"bawah 18 tiada subsidi/polisi/ekonomi/politik; kematian hanya orang rapat disebut hubungan"});
+  }
+  { let v=0;
+    /* NPC baharu tidak bernama sama pemain/ibu bapa/kawan; simpanan lama ditukar nama */
+    for(const age of [5,10,15,30]){
+      const g=simBase(); g.age=age; g.npcs=[]; g.spouseId=null; g.childrenCount=0;
+      g.tierCCount=TIER_C_AGGREGATE; g.npcCounter=0;
+      g.job=age===30?{title:"Guru",salary:38400,yearsExp:3,formal:true}:null;
+      g.studying=null; g.retired=false;
+      ensureNpcPopulation(g,mulberry32(3100+age),Infinity);
+      const reserved=reservedPersonNames(g);
+      if(g.npcs.some(n=>npcActive(n)&&reserved.has(n.name))) v++;
+      v+=validateNpcPopulation(g).violations;
+    }
+    const g=simBase(); g.age=10;
+    const dup=makeCharacter(mulberry32(11),{name:g.name,age:60,relationToPlayer:"Jiran",
+      tier:"B",closeness:20,trust:40});
+    g.npcs=[dup];
+    if(validateNpcPopulation(g).violations===0) v++;
+    ensureNpcPopulation(g,mulberry32(12),0);
+    if(dup.name===g.name) v++;
+    tests.push({name:"NPC bernama sama pemain/ibu bapa/kawan rapat",
+      violations:v, detail:"penjanaan populasi umur 5/10/15/30 + nama pendua simpanan lama ditukar"});
+  }
+  { let v=0; const g=simBase();
+    g.age=2; const keys2=visibleStats(g).map(m=>m.key).sort().join(",");
+    if(keys2!=="kebahagiaan,kesihatan") v++;
+    g.age=5; const s5=visibleStats(g);
+    if(!s5.some(m=>m.label==="Perkembangan")) v++;
+    if(s5.some(m=>m.key==="penampilan"||m.key==="disiplin")) v++;
+    g.age=10; const s10=visibleStats(g);
+    if(!s10.some(m=>m.key==="disiplin")) v++;
+    if(s10.some(m=>m.key==="penampilan")) v++;
+    tests.push({name:"visibleStats umur 2 bukan hanya Bahagia + Kesihatan",
+      violations:v, detail:"Perkembangan 3–6, Disiplin 7+, Rupa 12+"});
+  }
+  { let v=0; const g=simBase(); g.age=20; g.job={title:"Guru",salary:38400,yearsExp:2,formal:true};
+    g.seen=["lesen-motor","lesen-kereta"]; g.lastSeen={"lesen-motor":18,"lesen-kereta":18};
+    delete g.flags.lesen_motor; delete g.flags.lesen_kereta;
+    if(!eligibleEvents(g).some(e=>e.id==="lesen-motor")) v++;
+    g.lastSeen={"lesen-motor":19};
+    if(eligibleEvents(g).some(e=>e.id==="lesen-motor")) v++;
+    g.age=40; g.lastSeen={};
+    if(!eligibleEvents(g).some(e=>e.id==="lesen-motor")) v++;
+    g.age=50;
+    if(!eligibleEvents(g).some(e=>e.id==="lesen-kereta")) v++;
+    g.flags.lesen_motor=true;
+    if(eligibleEvents(g).some(e=>e.id==="lesen-motor")) v++;
+    tests.push({name:"Lesen tidak muncul semula selepas tangguh / had umur terlalu pendek",
+      violations:v, detail:"cooldown 2 tahun, motor sampai 45, kereta sampai 55"});
+  }
+  { let v=0; const g=simBase(); g.age=30; g.job={title:"Guru",salary:38400,yearsExp:5,formal:true};
+    g.cash=20000; g.lastSeen={}; g.seen=[];
+    g.flags.ada_rumah=true;
+    if(tinggalMenyewa(g)) v++;
+    if(eligibleEvents(g).some(e=>e.id==="sewa-naik")) v++;
+    delete g.flags.ada_rumah; g.mother.alive=false; g.father.alive=false;
+    if(!eligibleEvents(g).some(e=>e.id==="sewa-naik")) v++;
+    /* dating & bila-kahwin bila sudah ada pasangan */
+    const sp=makeCharacter(mulberry32(7),{name:"Pasangan Ujian",age:29,relationToPlayer:"Pasangan",
+      tier:"A",closeness:80,marital:"Bertunang",salary:3000});
+    g.npcs=[sp]; g.spouseId=sp.id; g.mother.alive=true;
+    if(eligibleEvents(g).some(e=>e.id==="dating"||e.id==="bila-kahwin")) v++;
+    if(spouseContribution(sp)!==0) v++;
+    sp.marital="Berkahwin";
+    if(spouseContribution(sp)<=0) v++;
+    /* soalan anak: anak dewasa/meninggal tidak kira */
+    g.childrenCount=1;
+    const kid=makeCharacter(mulberry32(8),{name:"Anak Ujian",age:25,relationToPlayer:"Anak",tier:"A",closeness:80});
+    g.npcs=[sp,kid];
+    if(eligibleEvents(g).some(e=>e.id==="anak-soalan")) v++;
+    kid.age=8;
+    if(!eligibleEvents(g).some(e=>e.id==="anak-soalan")) v++;
+    tests.push({name:"Guard sewa-naik/dating/bila-kahwin/soalan anak & pendapatan tunang",
+      violations:v, detail:"rumah sendiri, pasangan sedia ada, anak tanggungan hidup bawah 18"});
+  }
+  { let v=0; const g=simBase(); g.age=35; g.cash=0; g.debtFamily=0;
+    g.flags.pelaburan=5000;
+    const inc=applyInvestmentResult(g,-700);
+    if(inc!==0||Number(g.flags.pelaburan)!==4300||g.debtFamily!==0||g.cash!==0) v++;
+    if(applyInvestmentResult(g,300)!==300||Number(g.flags.pelaburan)!==4300) v++;
+    tests.push({name:"Kerugian pelaburan jadi hutang keluarga, bukan kurangkan pokok",
+      violations:v, detail:"pokok RM5,000 − RM700 = RM4,300, hutang kekal RM0"});
+  }
+  { let v=0;
+    for(const startAge of [11,14]){
+      const g=simBase(); g.age=startAge; g.cash=0; g.job=null; g.studying=null;
+      g.pending=null; g.eventQueue=[]; g.scheduled=[];
+      const after=ageUp(g); const f=after.lastFinanceSummary;
+      if(!f) v++;
+      else { for(const k of ["Makan","Pendidikan","Transport","Gaya hidup","Rumah / sewa"])
+          if(f.expenses[k]) v++;
+        if(!f.expenses["Jajan kantin"]) v++;
+        if(f.totalExpenses>=f.income) v++; /* mesti ada ruang simpan */
+        if(!/tanggung/.test(f.note)||!/simpan|tabung/.test(f.note)) v++;
+        if(!reconcileOk(after)) v++; }
+    }
+    /* ringkasan lama gaya screenshot dipetakan semula, jumlah kekal */
+    const lama=sanitizeChildFinanceSummary({age:12,income:420,
+      incomeLabel:"Duit poket ibu bapa",
+      expenses:{"Makan":203,"Pendidikan":78,"Gaya hidup":70,"Transport":39},
+      totalExpenses:390,debtPaid:0,loanIn:0,assetBuy:0,assetSell:0,
+      cashChange:30,cashStart:0,cashEnd:30,note:"lama"},true);
+    if(lama.totalExpenses!==390) v++;
+    for(const k of ["Makan","Pendidikan","Transport","Gaya hidup"])
+      if(lama.expenses[k]) v++;
+    if(!lama.expenses["Jajan kantin"]||!lama.expenses["Mainan / alat tulis"]) v++;
+    tests.push({name:"Belanja duit poket 7–17 dilabel makan/sekolah/transport sendiri / habis semua",
+      violations:v, detail:"ibu bapa tanggung asas; poket untuk jajan/barang kecil + simpan; ringkasan lama dipetakan"});
+  }
+  { let v=0; const g=simBase(); g.age=30; g.cash=100000;
+    const ev=normalizePending(g,{id:"dunia-ujian",category:"Dunia",title:"Ujian",text:"Ujian",
+      choices:[1,2,3,4].map(i=>({label:"Bayar "+i,outcome:"",eff:{cash:-100}}))
+        .concat([{label:"Percuma",outcome:"",eff:{stats:{disiplin:1}}}])});
+    if(ev.choices.length!==4) v++;
+    if(!ev.choices.some(c=>!(c.eff.cash&&c.eff.cash<0))) v++;
+    let g2=simBase(); g2.age=59; g2.cash=5000; g2.job=null; g2.retired=false;
+    g2.studying={...studyingFor("ijazah"),funding:"keluarga",yearsLeft:2};
+    g2.stats={...g2.stats,kesihatan:90};
+    g2.pending=null; g2.eventQueue=[]; g2.scheduled=[];
+    g2=ageUp(g2);
+    if(g2.age!==60||g2.retired||!g2.studying) v++;
+    tests.push({name:"Popup Dunia buang pilihan percuma / pencen potong pengajian umur 60",
+      violations:v, detail:"maksimum 4 pilihan dengan 1 percuma; pencen tunggu tamat belajar"});
+  }
+  { let v=0;
+    /* peraturan nama log: orang pinggiran peranan sahaja tanpa nama,
+       orang rapat teras peranan + nama pertama sahaja */
+    const g=simBase(); g.age=8; g.spouseId=null;
+    const jiran=makeCharacter(mulberry32(21),{name:"Adam Syahmi bin Zakaria",age:38,
+      relationToPlayer:"Jiran",tier:"B",closeness:90,trust:80});
+    for(const note of ["Adam Syahmi bin Zakaria berpindah dari Perak ke Pahang",
+        "Adam Syahmi bin Zakaria berkahwin","Adam Syahmi bin Zakaria bercerai",
+        "Adam Syahmi bin Zakaria dapat anak ke-2","Adam Syahmi bin Zakaria naik pangkat/gaji sebagai Guru",
+        "Adam Syahmi bin Zakaria beli rumah di Pahang"])
+      if(npcNotableStory(g,jiran,note)) v++;
+    const entry=npcEntryStory(g,jiran);
+    if(entry!=="Ada jiran baharu berpindah masuk dekat rumah kau tahun ni.") v++;
+    if(/Adam|Syahmi|Zakaria|bin/.test(entry)) v++;
+    const cikgu=makeCharacter(mulberry32(22),{name:"Siti Mariam binti Hassan",age:58,
+      relationToPlayer:"Cikgu",tier:"B",closeness:80,trust:80});
+    if(npcNotableStory(g,cikgu,"Siti Mariam binti Hassan berkahwin")) v++;
+    const cikguBersara=npcNotableStory(g,cikgu,"Siti Mariam binti Hassan bersara daripada kerja Guru");
+    if(!cikguBersara||!/^Cikgu kau bersara/.test(cikguBersara)||/Siti|Mariam|binti/.test(cikguBersara)) v++;
+    const kenalan=makeCharacter(mulberry32(23),{name:"Wei Jie bin Abdullah",age:30,
+      relationToPlayer:"Kenalan gig",tier:"B",closeness:85,trust:80});
+    const g30=simBase(); g30.age=30; g30.spouseId=null;
+    if(npcNotableStory(g30,kenalan,"Wei Jie bin Abdullah berpindah dari Perak ke Pahang")) v++;
+    if(/Wei|Jie|Abdullah|bin/.test(npcEntryStory(g30,kenalan))) v++;
+    /* orang rapat teras: nama pertama sahaja, tiada bin/binti */
+    const sepupu=makeCharacter(mulberry32(24),{name:"Aina Sofea binti Rosli",age:24,
+      relationToPlayer:"Sepupu",tier:"A",closeness:80,trust:80});
+    const sepupuAnak=npcNotableStory(g,sepupu,"Aina Sofea binti Rosli dapat anak ke-1");
+    if(!sepupuAnak||!/^Mak cerita sepupu kau, Aina, baru dapat anak/.test(sepupuAnak)) v++;
+    if(sepupuAnak&&/Sofea|Rosli|binti/.test(sepupuAnak)) v++;
+    const sepupuPindah=npcNotableStory(g30,sepupu,"Aina Sofea binti Rosli berpindah dari Perak ke Pahang");
+    if(!sepupuPindah||!/^Sepupu kau, Aina, berpindah ke Pahang/.test(sepupuPindah)) v++;
+    const kawan=makeCharacter(mulberry32(25),{name:"Hakim bin Rosli",age:30,
+      relationToPlayer:"Kawan lama",tier:"B",closeness:85,trust:85});
+    const kawanKahwin=npcNotableStory(g30,kawan,"Hakim bin Rosli berkahwin");
+    if(!kawanKahwin||!/^Kawan rapat kau, Hakim, baru berkahwin/.test(kawanKahwin)) v++;
+    if(kawanKahwin&&/Rosli|bin/.test(kawanKahwin)) v++;
+    /* pool ayat: kawan sebaya kanak-kanak tiada ayat penat/kurang sihat,
+       jiran dewasa peranan sahaja tanpa nama */
+    const sebaya=makeCharacter(mulberry32(26),{name:"Hakim bin Rosli",age:9,
+      relationToPlayer:"Kawan sekolah",tier:"B",closeness:80,trust:80});
+    const poolSebaya=npcLifePool(g,sebaya).join(" ");
+    if(/kurang sihat|nampak penat|jaga makan/.test(poolSebaya)) v++;
+    if(/Rosli|bin/.test(poolSebaya)) v++;
+    const poolJiran=npcLifePool(g30,jiran).join(" ");
+    if(/Adam|Syahmi|Zakaria|bin/.test(poolJiran)) v++;
+    if(!/Jiran sebelah kau/.test(poolJiran)) v++;
+    tests.push({name:"Nota NPC jiran/kenalan/cikgu ada nama atau bin/binti dalam log",
+      violations:v, detail:"pinggiran peranan sahaja; sepupu/kawan rapat nama pertama; berita keluarga kanak-kanak melalui Mak"});
+  }
+  { let v=0;
+    /* event kenduri umur 8: ikut Mak/Ayah, tiada kos/buah tangan/
+       ucap tahniah tergantung, outcome bawa konteks kenduri sendiri */
+    const g=simBase(); g.age=8; g.seen=[]; g.lastSeen={};
+    const kanak=EVENTS.find(e=>e.id==="jiran-kenduri-kanak");
+    const dewasa=EVENTS.find(e=>e.id==="jiran-kenduri");
+    if(!kanak||!dewasa) v++;
+    else {
+      if(kanak.min!==8||kanak.max!==12) v++;
+      if(dewasa.min<13) v++;
+      if(!eligibleEvents(g).some(e=>e.id==="jiran-kenduri-kanak")) v++;
+      if(eligibleEvents(g).some(e=>e.id==="jiran-kenduri")) v++;
+      for(const c of kanak.choices){
+        if(c.eff.cash&&c.eff.cash<0) v++;
+        if(/buah tangan|ucap tahniah/i.test(c.label+" "+c.outcome)) v++;
+        const out=fill(c.outcome,g);
+        if(!/kenduri/i.test(out)) v++;
+        if(!/Mak|Ayah/.test(out)) v++;
+      }
+      for(const c of dewasa.choices)
+        if(!/kenduri/i.test(c.outcome)) v++;
+    }
+    tests.push({name:"Event kenduri umur 8 ada kos tunai/buah tangan/ucap tahniah tergantung",
+      violations:v, detail:"8–12 ikut Mak/Ayah tanpa kos; outcome sebut kenduri + Mak/Ayah; versi 13+ kekal"});
+  }
+  { let v=0;
+    /* simpanan lama gaya screenshot dibersihkan, log kelahiran kekal */
+    const lama=cleanSavedTimelineText(8,
+      "Mak cerita kisah zaman muda dia masa makan malam. Adam Syahmi bin Zakaria berpindah dari Perak ke Pahang. Kau singgah, ucap tahniah dan borak sikit. Jiran tu nampak gembira kau datang.");
+    if(/Adam|Syahmi|Zakaria|bin|berpindah dari/.test(lama)) v++;
+    if(!/Mak cerita kisah zaman muda/.test(lama)) v++;
+    if(!/kenduri jiran/.test(lama)) v++;
+    const lahir=cleanSavedTimelineText(0,"Nama aku Adam Syahmi bin Zakaria. Mak dukung kau sepanjang hari.");
+    if(!/Nama aku Adam Syahmi bin Zakaria/.test(lahir)) v++;
+    const jiranLama=cleanSavedTimelineText(8,
+      "Kau berkenalan dengan Adam Syahmi bin Zakaria, jiran baharu di Pahang.");
+    if(jiranLama!=="Ada jiran baharu berpindah masuk dekat rumah kau tahun ni.") v++;
+    if(annualNoteForAge(8,"Adam Syahmi bin Zakaria berpindah dari Perak ke Pahang.")) v++;
+    tests.push({name:"Log lama laporan nama penuh bin/binti kekal dalam simpanan",
+      violations:v, detail:"ayat berpindah/berkahwin nama penuh tanpa hubungan dibuang; Nama aku... kekal"});
+  }
+  { /* 120 hidup baharu sampai umur 10: agihan varian kawan pertama */
+    let v=0; const rng=mulberry32(20260707);
+    const memory:VariantMemory={}; const counts:Record<string,number>={};
+    let noPopup=0;
+    const popupIds=FRIEND_VARIANTS.map(x=>`kawan-pertama:${x.id}`);
+    const beatIds=FRIEND_BEAT_VARIANTS.map(x=>`kawan-pertama:${x.id}`);
+    for (let life=0;life<120;life++){
+      const state=rPick(rng,STATES);
+      const beat=rng()<0.28;
+      const id=pickVariantId(beat?beatIds:popupIds,rng,memory);
+      recordVariantSeen(id,memory);
+      counts[id]=(counts[id]||0)+1;
+      if (beat) noPopup++;
+      const fn=randomFriendName(state);
+      if (/\s(Anak|ak)\s/.test(fn.full)&&state!=="Sarawak") v++;
+      if (state==="Sabah"&&/\s(Anak|ak)\s/.test(fn.full)) v++;
+    }
+    const maxCount=Math.max(...Object.values(counts));
+    if (maxCount/120>0.2) v++;
+    if (noPopup/120<0.15||noPopup/120>0.45) v++;
+    if (Object.keys(counts).length<14) v++;
+    /* audit pilihan: tiada ulang keadaan teks / komitmen melampau,
+       tiap varian ada pilihan pendiam tanpa hukuman stat */
+    const dummy=clone(current);
+    for (const variant of FRIEND_VARIANTS){
+      const choices=variant.choices(dummy,"Kawan");
+      if (choices.length<3) v++;
+      for (const c of choices)
+        if (/tiap(-tiap)? petang|duduk sebelah dia dalam kelas|kongsi bekal/i.test(c.label)) v++;
+      const quiet=choices[choices.length-1];
+      if (Object.values(quiet.eff.stats||{}).some(x=>(x as number)<0)) v++;
+      if ((quiet.eff.friend||0)<=0||(quiet.eff.friend||0)>=40) v++;
+    }
+    const dist=Object.entries(counts).sort((a,b)=>b[1]-a[1])
+      .map(([id,n])=>`${id.replace("kawan-pertama:","")}:${n}`).join(" ");
+    tests.push({name:"120 hidup: varian kawan pertama mendominasi / template bekal lama / nama tak selaras negeri",
+      violations:v,
+      detail:`tiada popup ${noPopup}/120 · maks ${maxCount}/120 · ${dist}`});
+  }
+  { /* Kad Saat Terakhir emoji orang mati: simpanan gaya screenshot
+       (meninggal 79, pencen, ayat sistem lama) mesti jadi ayat manusia
+       + gelaran/status logik. Popup versi gambar roh cahaya (v3) dan
+       merpati (v2) yang sudah ditutup tidak menghalang kad emoji
+       keluar sekali; lepas ditanda versi baharu, muat semula tidak
+       paksa popup lagi. */
+    let v=0; const g=simBase();
+    g.age=79; g.dead=true; g.retired=true; g.job=null; g.lastJob="Rider Tetap";
+    g.status="Bersara"; g.deathCause="Kesihatan jatuh ke sifar.";
+    g.stats={...g.stats,kesihatan:0,kebahagiaan:95};
+    g.mother={...g.mother,alive:false,closeness:40};
+    g.father={...g.father,alive:false,closeness:35};
+    g.childrenCount=0; g.everMarried=false; g.spouseId=null;
+    g.flags={...g.flags,arc_hutang_tamat:true,saat_terakhir_dilihat_v2:true,
+      saat_terakhir_roh_dilihat_v3:true};
+    delete g.flags[DEATH_CARD_FLAG];
+    if (DEATH_CARD_FLAG==="saat_terakhir_dilihat_v2"
+      || DEATH_CARD_FLAG==="saat_terakhir_roh_dilihat_v3") v++;
+    const tertinggi=highestLifeStat( g );
+    if (tertinggi.label!=="Kebahagiaan"||tertinggi.value!==95) v++;
+    if (/sifar/i.test(humanDeathCause(g))) v++;
+    if (!/usia tua/.test(humanDeathCause(g))) v++;
+    if (lifeTitle(g)==="Anak Keluarga") v++;
+    const gFam=clone(g); gFam.childrenCount=2;
+    if (lifeTitle(gFam)!=="Tiang Keluarga") v++;
+    if (finalWorkLabel(g)!=="Pencen, bekas Rider Tetap") v++;
+    const gWork=clone(g); gWork.retired=false; gWork.status="Rider Tetap";
+    gWork.job={title:"Rider Tetap",salary:24000,yearsExp:5,formal:true};
+    if (!/masih bekerja pada umur 79/.test(finalWorkLabel(gWork))) v++;
+    if (/Kisah hutang|Selesai/.test(legacyText(g))) v++;
+    if (!/Hutang lama dengan kawan rapatnya akhirnya selesai dengan baik/.test(legacyText(g))) v++;
+    if (/sifar/i.test(lastMomentText(g))) v++;
+    const loaded=migrateSave(JSON.parse(JSON.stringify(g)));
+    if (!loaded.dead || loaded.flags[DEATH_CARD_FLAG]) v++; /* kad mesti keluar sekali */
+    loaded.flags[DEATH_CARD_FLAG]=true;
+    const reloaded=migrateSave(JSON.parse(JSON.stringify(loaded)));
+    if (!reloaded.flags[DEATH_CARD_FLAG]) v++; /* tutup + muat semula: tak paksa lagi */
+    if (!/^\d{4} – \d{4}$/.test(lifeYearsLabel(loaded))) v++;
+    tests.push({name:"Kad Saat Terakhir emoji orang mati simpanan lama: popup emoji sekali walau versi gambar roh dah ditutup, ayat/gelaran/pencen logik",
+      violations:v, detail:`${lifeYearsLabel(loaded)} · ${deathCauseShort(g)} · ${lifeTitle(g)} · ${finalWorkLabel(g)} · tertinggi ${tertinggi.label} ${tertinggi.value}%`});
+  }
   return tests;
 }
 
@@ -6232,6 +9464,134 @@ function safePerson(v:any, fallbackName:string, playerAge:number, defaultAgeAtBi
       : practicesFor(religion,religiosity),
   };
 }
+/* Simpanan lama: betulkan hanya bahagian patronimik/datuk yang
+   bertembung (cth "Rosli bin Rosli" + "Salmah binti Rosli"), secara
+   deterministik ikut seed supaya muat semula tidak berubah lagi.
+   Nama diberi watak/Mak/Ayah tidak ditukar. Teks log/memori yang
+   menyebut nama penuh lama dikemas kini sekali. */
+function deterministicNameReplacement(pool:string[], forbidden:Set<string>, seedKey:string):string {
+  let h=0; for (let i=0;i<seedKey.length;i++) h=(h*31+seedKey.charCodeAt(i))>>>0;
+  for (let i=0;i<pool.length;i++){
+    const cand=pool[(h+i)%pool.length];
+    if (!forbidden.has(nameKey(cand))) return cand;
+  }
+  return `${pool[h%pool.length]} ${pool[(h+1)%pool.length]}`;
+}
+function repairFamilyNames(g:any){
+  if (!g || typeof g.name!=="string" || !g.mother || !g.father) return;
+  const groups=familyGroupsOf(g as Game);
+  const replacements:[string,string][]=[];
+  const forbidden=new Set<string>();
+  const playerParsed=parsePersonName(g.name,groups.father);
+  const motherParsed=parsePersonName(g.mother.name||"",groups.mother);
+  const fatherParsed=parsePersonName(g.father.name||"",groups.father);
+  reserveNames(forbidden,playerParsed.given,motherParsed.given,fatherParsed.given);
+  const setPatronymic=(person:any,parsed:ParsedName,newPat:string)=>{
+    const old=person.name;
+    person.name=`${parsed.given} ${parsed.connector} ${newPat}`;
+    if (old!==person.name) replacements.push([old,person.name]);
+    parsed.patronymic=newPat;
+  };
+  const repairParent=(person:any,parsed:ParsedName,group:NamaKumpulan,role:string)=>{
+    if (parsed.patronymic){
+      if (forbidden.has(nameKey(parsed.patronymic))){
+        const pool=fatherFirstPool(group,person.religion||g.religion||"lain-lain");
+        setPatronymic(person,parsed,deterministicNameReplacement(pool,forbidden,
+          `${g.seed||0}|${role}|${person.name}`));
+      }
+      reserveNames(forbidden,parsed.patronymic);
+    } else if (parsed.surname){
+      reserveNames(forbidden,parsed.surname);
+    }
+  };
+  /* Ayah dahulu: patronimiknya tidak boleh sama nama diberinya,
+     Mak atau watak. Kemudian Mak: patronimiknya tidak boleh sama
+     Ayah (nampak adik-beradik), datuk sebelah Ayah, Mak atau watak. */
+  repairParent(g.father,fatherParsed,groups.father,"ayah");
+  repairParent(g.mother,motherParsed,groups.mother,"mak");
+  if ((groups.mother==="Cina"||groups.mother==="Sabah")
+      && motherParsed.surname && fatherParsed.surname
+      && nameKey(motherParsed.surname)===nameKey(fatherParsed.surname)){
+    const pool=surnamePool(groups.mother);
+    const next=deterministicNameReplacement(pool,forbidden,`${g.seed||0}|mak-surname|${g.mother.name}`);
+    const old=g.mother.name;
+    g.mother.name=groups.mother==="Cina"
+      ? `${next} ${motherParsed.given}` : `${motherParsed.given} ${next}`;
+    replacements.push([old,g.mother.name]);
+    motherParsed.surname=next; reserveNames(forbidden,next);
+  }
+  const spouse=(g.npcs||[]).find((n:any)=>n.id===g.spouseId);
+  const fatherOfChildGiven=g.gender==="Lelaki" ? playerParsed.given
+    : spouse ? givenPartOf(spouse.name,spouse.familyBg) : "";
+  for (const n of g.npcs||[]){
+    if (!n || typeof n.name!=="string") continue;
+    const group=(NAMA_KUMPULAN as string[]).includes(n.familyBg)
+      ? n.familyBg as NamaKumpulan : groups.father;
+    const parsed=parsePersonName(n.name,group);
+    const rel=n.relationToPlayer;
+    if (rel==="Datuk/Nenek" && n.gender==="Lelaki"){
+      const side=n.grandparentSide==="Ayah" ? "Ayah" : "Mak";
+      const parentParsed=side==="Ayah" ? fatherParsed : motherParsed;
+      if (parentParsed.patronymic && nameKey(parsed.given)!==nameKey(parentParsed.patronymic)){
+        /* datuk ikut patronimik tersimpan, bukan nama janaan lain */
+        const old=n.name;
+        let pat=parsed.patronymic;
+        if (!pat || nameKey(pat)===nameKey(parentParsed.patronymic)
+            || forbidden.has(nameKey(pat))){
+          const forb=new Set(forbidden); reserveNames(forb,parentParsed.patronymic);
+          pat=deterministicNameReplacement(
+            fatherFirstPool(group,n.religion||g.religion||"lain-lain"),forb,
+            `${g.seed||0}|datuk-${side}|${old}`);
+        }
+        n.name=`${parentParsed.patronymic} ${parsed.connector||"bin"} ${pat}`;
+        replacements.push([old,n.name]);
+        continue;
+      }
+      if (parentParsed.surname && parsed.surname
+          && nameKey(parsed.surname)!==nameKey(parentParsed.surname)){
+        const old=n.name;
+        n.name=group==="Cina" ? `${parentParsed.surname} ${parsed.given}`
+          : `${parsed.given} ${parentParsed.surname}`;
+        replacements.push([old,n.name]);
+        continue;
+      }
+    }
+    if (!parsed.patronymic) continue;
+    const mustFather=(rel==="Anak" && fatherOfChildGiven)
+      || rel==="Adik-beradik" ? (rel==="Anak" ? fatherOfChildGiven : fatherParsed.given) : "";
+    if (mustFather && nameKey(parsed.patronymic)!==nameKey(mustFather)){
+      setPatronymic(n,parsed,mustFather);
+    } else if (nameKey(parsed.patronymic)===nameKey(parsed.given)
+        || ((rel==="Pasangan"||g.spouseId===n.id)
+          && (nameKey(parsed.patronymic)===nameKey(fatherParsed.given)
+            || nameKey(parsed.patronymic)===nameKey(playerParsed.given)))){
+      const forb=new Set(forbidden); reserveNames(forb,parsed.given);
+      setPatronymic(n,parsed,deterministicNameReplacement(
+        fatherFirstPool(group,n.religion||g.religion||"lain-lain"),forb,
+        `${g.seed||0}|${rel}|${n.name}`));
+    }
+  }
+  if (!replacements.length) return;
+  const sorted=[...new Map(replacements).entries()]
+    .sort((a,b)=>b[0].length-a[0].length);
+  const walk=(obj:any,key:string)=>{
+    if (!obj || typeof obj!=="object") return;
+    for (const k of Object.keys(obj)){
+      if (["id","spouseId","lifeId","calon_pasangan_id"].includes(k)) continue;
+      const v=obj[k];
+      if (typeof v==="string"){
+        let next=v;
+        for (const [oldName,newName] of sorted)
+          if (next.includes(oldName)) next=next.split(oldName).join(newName);
+        if (next!==v) obj[k]=next;
+      } else walk(v,k);
+    }
+    void key;
+  };
+  walk(g,"");
+  if (spouse && typeof g.flags?.nama_pasangan==="string")
+    g.flags.nama_pasangan=spouse.name;
+}
 function migrateSave(raw:any):Game {
   if (!isObj(raw) || typeof raw.name!=="string" || !raw.name.trim())
     throw new Error("Save lama tidak dapat dibaca");
@@ -6243,6 +9603,10 @@ function migrateSave(raw:any):Game {
   g.nameShort = typeof g.nameShort==="string" && g.nameShort ? g.nameShort : g.name.split(" ")[0];
   g.friendShort = typeof g.friendShort==="string" && g.friendShort ? g.friendShort : "Kawan";
   g.birthDate = typeof g.birthDate==="string" ? g.birthDate : "";
+  /* simpanan lama tiada tahun lahir: anggarkan dari umur semasa sekali,
+     lepas tu kekal dalam simpanan (untuk baris tahun pada kad Saat Terakhir) */
+  g.birthYear = Number.isFinite(Number(g.birthYear)) && Number(g.birthYear)>1800
+    ? Math.floor(Number(g.birthYear)) : new Date().getFullYear()-g.age;
   g.asalNama = typeof g.asalNama==="string" ? g.asalNama : "Campuran";
   /* Draft 3.0.2: agama save lama diinfer dari nama/asal, etnik tidak diubah */
   if (!RELIGIONS.includes(g.religion)){
@@ -6305,7 +9669,9 @@ function migrateSave(raw:any):Game {
   g.recentStoryCategories = asStrArr(g.recentStoryCategories).slice(-12);
   g.storyBeatHistory = asArr(g.storyBeatHistory).filter(isObj).slice(-120);
   g.recentEventCategories = asStrArr(g.recentEventCategories).slice(-12);
-  g.lastFinanceSummary = isObj(g.lastFinanceSummary) ? g.lastFinanceSummary : null;
+  g.lastFinanceSummary = isObj(g.lastFinanceSummary)
+    ? sanitizeChildFinanceSummary(g.lastFinanceSummary, g.mother.alive||g.father.alive)
+    : null;
   g.lastFinanceBeatAge = Number.isFinite(Number(g.lastFinanceBeatAge)) && g.lastFinanceBeatAge!==null
     && g.lastFinanceBeatAge!==undefined ? Number(g.lastFinanceBeatAge) : null;
   g.lastFinanceEventAge = Number.isFinite(Number(g.lastFinanceEventAge)) && g.lastFinanceEventAge!==null
@@ -6317,7 +9683,9 @@ function migrateSave(raw:any):Game {
     .map((s:any)=>({age:asNum(s.age), id:s.id})).slice(0,50);
   g.seen = asStrArr(g.seen);
   g.timeline = asArr(g.timeline)
-    .filter((e:any)=>isObj(e) && typeof e.text==="string").slice(0,400);
+    .filter((e:any)=>isObj(e) && typeof e.text==="string")
+    .map((e:any)=>({...e, text:cleanSavedTimelineText(asNum(e.age), e.text)}))
+    .filter((e:any)=>e.text.trim()).slice(0,400);
   g.activitiesUsed = asStrArr(g.activitiesUsed);
   g.focusLabels = asStrArr(g.focusLabels);
   g.activityNotes = asStrArr(g.activityNotes);
@@ -6423,6 +9791,15 @@ function migrateSave(raw:any):Game {
     g.pending=electionEvent(g as Game);
     g.eventQueue=g.eventQueue.filter((id:string)=>id!=="pilihan-raya-dunia");
   }
+  /* popup milestone lama (cth lesen "cukup 16" tersimpan sampai umur
+     28) dibetulkan ikut umur semasa atau dibuang sebelum dipapar */
+  try { repairFriendIntroSave(g as Game); } catch { /* kawan asal kekal */ }
+  try { revalidatePending(g as Game); } catch { /* popup asal kekal */ }
+  /* nilai bersih tertinggi + punca kematian simpanan lama: punca
+     munasabah dikekalkan, rekod nilai tertinggi lantai nilai akhir */
+  g.peakNetWorth = Number.isFinite(Number(g.peakNetWorth)) ? Number(g.peakNetWorth) : undefined;
+  g.deathCauseShort = typeof g.deathCauseShort==="string" ? g.deathCauseShort : "";
+  try { normalizeDeathRecord(g as Game); } catch { /* simpanan asal kekal */ }
   g.version="3.0.1";
   return g as Game;
 }
@@ -6432,7 +9809,9 @@ function migrateSave(raw:any):Game {
    save kekal kecil dan autosave tidak gagal bila populasi besar. */
 function savedGameForSave(game:Game):Game {
   const w = game.worldState ? sanitizeWorldState(game.worldState,game.seed||1,game.state,game.age,game.worldYear||0) : undefined;
-  return {...game, version:"3.0",
+  return {...game, version:"3.0.1",
+    /* simpanan mati lama tanpa field ini: jangan kira/jana nilai baharu masa tulis */
+    peakNetWorth:game?.dead && game?.peakNetWorth==null ? undefined : peakNetWorthOf(game),
     worldState: w ? {...w, history:w.history.slice(-24),
       entities:w.entities.map(e=>({...e,memory:e.memory.slice(-6),history:e.history.slice(-6),
         relationships:e.relationships.slice(0,8)}))} : game.worldState,
@@ -6499,10 +9878,17 @@ function statBarColor(v:number):string {
   return v>=40 ? "#22a355" : v>=20 ? "#f59e0b" : "#e0453a";
 }
 const NO_SURPRISE = ["spm","spm-ulang","laluan","tawaran","cari-kerja-awal","graduasi",
-  "sambung-ijazah","stpm-gagal","kawan-pertama","pencen","pembiayaan","tawaran-kerja","tekanan-keluarga","pasangan","anak","pilihan-raya-dunia"];
+  "sambung-ijazah","stpm-gagal","kawan-pertama","pencen","pembiayaan","tawaran-kerja","tekanan-keluarga","pasangan","anak","pilihan-raya-dunia",
+  "lesen-motor","lesen-kereta","deposit-rumah","kursus-naik","skim-pelaburan"];
 function canSurprise(ev:PendingEvent):boolean {
   if (NO_SURPRISE.includes(ev.id)) return false;
   if (ev.id.startsWith("arc")||ev.id.startsWith("kematian-")) return false;
+  /* pilihan rawak tidak boleh daftar/beli/komitmen besar bagi pihak
+     pemain dan belanjakan duitnya tanpa dia pilih sendiri */
+  if (ev.choices.some(c=>(c.eff.cash??0)<=-500
+      ||c.eff.flags?.lesen_motor||c.eff.flags?.lesen_kereta
+      ||c.eff.flags?.ada_rumah||c.eff.flags?.ada_motor
+      ||c.eff.flags?.ada_kereta||c.eff.flags?.ada_bisnes)) return false;
   return ev.choices.length>1;
 }
 function eventIcon(cat:string):string {
@@ -6642,6 +10028,7 @@ function interactNpc(prev:Game, npcId:string, kind:string):Game {
 function careerAction(prev:Game, kind:string):Game {
   const g=clone(prev); const before=g.cash;
   if (g.pending||g.dead) return prev;
+  if (g.retired && ["naik","tukar","berhenti"].includes(kind)) return prev;
   let text="";
   if (kind==="naik"&&g.job&&g.job.yearsExp>=3){
     const ok=Math.random()<0.45+g.stats.disiplin/300+g.stats.reputasi/400;
@@ -6665,11 +10052,29 @@ function careerAction(prev:Game, kind:string):Game {
     g.cash-=5000; g.flags.pelaburan=Number(g.flags.pelaburan||0)+5000;
     text="Kau mula labur sikit untuk masa depan. Angkanya kau semak dalam panel Aset — hidup kau tak berputar keliling dia.";
   } else if (kind==="motor"&&!g.flags.ada_motor&&g.flags.lesen_motor&&g.cash>=9000){
-    g.cash-=9000; g.flags.ada_motor=true; text="Kau beli motor pertama sendiri. Angin pagi masa ride pertama tu rasa macam kebebasan.";
+    g.cash-=9000; g.flags.ada_motor=true;
+    text=milestoneFrame(g,"beli-motor",[
+      {id:"angin-pagi",text:"Kau beli motor pertama sendiri. Angin pagi masa ride pertama tu rasa macam kebebasan."},
+      {id:"kedai-motor",text:"Di kedai motor kau pusing keliling motor tu tiga kali sebelum setuju. Balik rumah, kau parking dia elok-elok dan tengok dari pintu dua kali."},
+      {id:"kawan-teman",text:"Kawan teman kau pergi tengok motor dan tolong dengar bunyi enjin. Motor pertama kau lulus ujian telinga dia."},
+      {id:"simpanan",text:"Motor ni hasil simpanan yang kau kumpul sikit-sikit. Masa bayar, tangan kau rasa berat — lepas start enjin, rasa tu hilang."},
+    ]).text;
   } else if (kind==="kereta"&&!g.flags.ada_kereta&&g.flags.lesen_kereta&&g.cash>=25000){
-    g.cash-=25000; g.flags.ada_kereta=true; text="Kau beli kereta pertama. Kali pertama bawa keluarga jalan jauh dengan kereta sendiri, semua orang senyum.";
+    g.cash-=25000; g.flags.ada_kereta=true;
+    text=milestoneFrame(g,"beli-kereta",[
+      {id:"keluarga-jalan",text:"Kau beli kereta pertama. Kali pertama bawa keluarga jalan jauh dengan kereta sendiri, semua orang senyum."},
+      {id:"test-drive",text:"Masa test drive tangan kau ketat pegang stereng. Lepas sain kertas, kau duduk dalam kereta tu senyap sekejap sebelum start enjin."},
+      {id:"hujan-pertama",text:"Kereta pertama kau sampai rumah masa hujan renyai. Kau duduk dalam dia dengar bunyi hujan atas bumbung, tak nak keluar lagi."},
+      {id:"parking-sendiri",text:"Kau beli kereta pertama dan malam pertama kau parking dia bawah lampu jalan supaya senang nampak dari tingkap."},
+    ]).text;
   } else if (kind==="rumah"&&!g.flags.ada_rumah&&g.cash>=ECON.depositRumah){
-    g.cash-=ECON.depositRumah; g.flags.ada_rumah=true; text=`Kunci rumah sendiri di ${g.state} akhirnya di tangan kau. Kau berdiri lama di ruang kosong tu, bayangkan hidup yang akan jadi di sini.`;
+    g.cash-=ECON.depositRumah; g.flags.ada_rumah=true;
+    text=milestoneFrame(g,"beli-rumah",[
+      {id:"ruang-kosong",text:`Kunci rumah sendiri di ${g.state} akhirnya di tangan kau. Kau berdiri lama di ruang kosong tu, bayangkan hidup yang akan jadi di sini.`},
+      {id:"tengok-rumah",text:`Rumah ni kau tengok tiga kali sebelum setuju — pagi, petang, lepas hujan. Kunci dia sekarang dalam poket kau.`},
+      {id:"dekat-keluarga",text:`Rumah sendiri di ${g.state}, tak jauh dari orang tersayang. Kau buka pintu dia perlahan-lahan macam takut bunyi kunci tu mimpi.`},
+      {id:"lantai-pertama",text:`Malam pertama dalam rumah sendiri kau makan atas lantai ruang tamu sebab perabot belum ada. Sedapnya lain macam.`},
+    ]).text;
   } else return prev;
   addLog(g,"Keputusan hidup",text,"peristiwa");
   recordTx(g,`Tindakan: ${kind}`,g.cash-before,
@@ -6704,7 +10109,7 @@ class AppErrorBoundary extends Component<
             <button onClick={this.props.onNewLife}
               className="mt-2 w-full rounded-2xl py-3.5 text-sm font-extrabold text-white active:scale-[0.98]"
               style={{background:"var(--green-btn)"}}>Mula Hidup Baharu</button>
-            <p className="mt-4 text-[11px]" style={{color:"var(--muted)"}}>Versi 3.0</p>
+            <p className="mt-4 text-[11px]" style={{color:"var(--muted)"}}>Versi 3.0.1</p>
           </div>
         </div>
       </div>
@@ -6938,6 +10343,11 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
   const [confirmReset, setConfirmReset] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [panel, setPanel] = useState<null|"stage"|"aset"|"hubungan"|"aktiviti"|"profil"|"dunia">(null);
+  /* Kad Saat Terakhir: null = ikut penanda simpanan (keluar sendiri
+     bila watak baru meninggal / simpanan lama belum pernah tutup kad
+     versi ini); true = dibuka semula oleh pengguna; false = ditutup. */
+  const [deathCardOpen, setDeathCardOpen] = useState<boolean|null>(null);
+  const [summaryChosen, setSummaryChosen] = useState(false);
   const [selectedNpcId, setSelectedNpcId] = useState<string|null>(null);
   const [selectedEntityId, setSelectedEntityId] = useState<string|null>(null);
   const [relFilter, setRelFilter] = useState<"manusia"|"haiwan"|"organisasi"|"mesin">("manusia");
@@ -6950,6 +10360,9 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
   const savingRef = useRef(false);
   const loadedRef = useRef(false);
   const bootSeqRef = useRef(0);
+  /* Simpanan sudah meninggal dimuat apa adanya: autosave/migration
+     tidak jalan sendiri sebelum pengguna buat apa-apa. */
+  const deadSaveLoadedRef = useRef(false);
 
   const [identity, setIdentity] = useState<Identity>(()=>generateFamily("Rawak","Lelaki",""));
   const [name, setName] = useState(()=>identity.playerName);
@@ -7107,7 +10520,22 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
           .some((v:any)=>["2.0","2.1","2.2","2.2.1","2.3","3.0","3.0.1"].includes(v));
         if (!compatible) {
           setOldSave(true); setSaveSlow(false);
+        } else if (latest.value.game?.dead) {
+          /* Sudah meninggal: guna data tersimpan dahulu apa adanya.
+             Tiada migration, punca baharu, kiraan nilai tertinggi
+             atau variant_memory sebelum render pertama. */
+          deadSaveLoadedRef.current = true;
+          setGame(latest.value.game);
+          setCorruptSave(false); setOldSave(false); setSaveSlow(false);
+          setSaveNote("Hidup lama kau disambung.");
         } else {
+          /* memori varian rentas hidup — kegagalan tidak sekat boot */
+          try {
+            const vdata = await api("records.list", {collection:"variant_memory", limit:1});
+            const vrec = Array.isArray(vdata?.records) ? vdata.records[0] : null;
+            if (vrec?.id){ variantRecordId=vrec.id; mergeVariantMemory(vrec.value?.memory); }
+          } catch { /* memori dalam sesi ini sahaja */ }
+          if (seq!==bootSeqRef.current) return;
           try {
             const loaded = migrateSave(latest.value.game);
             if (seq!==bootSeqRef.current) return;
@@ -7169,6 +10597,9 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
 
   useEffect(()=>{
     if (!loadedRef.current || !game) return;
+    /* simpanan mati yang dimuat apa adanya tidak ditulis semula
+       (migration) sendiri; kegagalan tulis pun tidak jatuhkan app */
+    if (deadSaveLoadedRef.current && game.dead) return;
     const t = setTimeout(async()=>{
       if (savingRef.current) return;
       savingRef.current = true;
@@ -7179,6 +10610,21 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
         } else {
           const rec = await api("records.create", {collection:"life_saves", value:{version:"3.0.1", game:savedGame}, idempotency_key:"life-"+game.lifeId});
           if (rec?.id) saveIdRef.current = rec.id;
+        }
+        if (variantMemoryDirty){
+          const value={memory:crossLifeVariantMemory,seq:crossLifeVariantSeq};
+          if (!variantRecordId){
+            const vdata=await api("records.list",{collection:"variant_memory",limit:1});
+            variantRecordId=vdata?.records?.[0]?.id||null;
+          }
+          if (variantRecordId)
+            await api("records.replace",{collection:"variant_memory",id:variantRecordId,value});
+          else {
+            const rec=await api("records.create",{collection:"variant_memory",value,
+              idempotency_key:"variant-memory-v1"});
+            if (rec?.id) variantRecordId=rec.id;
+          }
+          variantMemoryDirty=false;
         }
         setSaveNote("Hidup kau tersimpan ✓");
       } catch {
@@ -7214,6 +10660,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
     setConfirmReset(false);
     setOldSave(false); setCorruptSave(false);
     setPanel(null); setMenuOpen(false);
+    setDeathCardOpen(null); setSummaryChosen(false);
     setTutorialStep(age===0 ? 0 : null);
     setGame(newGame(nameAuto ? "" : name.trim(), gender, stateSel, family, age, asalSel, identity));
   };
@@ -7236,12 +10683,35 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
   });
 
   const resetLife = async () => {
+    deadSaveLoadedRef.current = false;
     const id = saveIdRef.current;
     saveIdRef.current = null;
     setGame(null); setConfirmReset(false); setShowMemory(false); setOldSave(false);
+    setDeathCardOpen(null); setSummaryChosen(false);
     setCorruptSave(false); setSaveSlow(false);
     setSaveNote("");
     if (id) { try { await api("records.delete", {collection:"life_saves", id}); } catch {} }
+  };
+
+  /* Penanda kad Saat Terakhir HANYA ditulis di sini — bila pengguna
+     sendiri tutup kad atau tekan butang dalam kad. Bukan semasa
+     render, bukan semasa simpanan dimuat, bukan semasa ringkasan
+     dibuka. Terus simpan supaya tutup + muat semula tak paksa
+     popup keluar lagi. */
+  const closeDeathCard = (goSummary:boolean) => {
+    /* ringkasan/tutup mesti jadi walau penulisan penanda gagal */
+    setDeathCardOpen(false);
+    if (goSummary) setSummaryChosen(true);
+    try {
+      if (game && !game.flags?.[DEATH_CARD_FLAG]) {
+        const updated = {...game, flags:{...(game.flags||{}), [DEATH_CARD_FLAG]:true}};
+        setGame(updated);
+        if (saveIdRef.current) {
+          api("records.replace", {collection:"life_saves", id:saveIdRef.current,
+            value:{version:"3.0.1", game:savedGameForSave(updated)}}).catch(()=>{});
+        }
+      }
+    } catch { /* penanda gagal ditulis; kad tetap tertutup */ }
   };
 
   const initials = useMemo(()=>{
@@ -7432,18 +10902,138 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
     </div>
   );
 
-  /* ---------- DEATH SCREEN ---------- */
-  if (game.dead) return shell(
+  /* ---------- KEMATIAN: kad Saat Terakhir dahulu, ringkasan kemudian ----------
+     Watak baru meninggal / simpanan lama yang belum tutup kad versi
+     ini: benda pertama pengguna nampak ialah SATU kad besar modal
+     dengan latar digelapkan — bukan skrin Ringkasan Hidup. */
+  if (game.dead) {
+    const deathCardSeen = !!game?.flags?.[DEATH_CARD_FLAG];
+    const showDeathCard = deathCardOpen===true || (deathCardOpen===null && !deathCardSeen);
+    const showSummary = summaryChosen || deathCardSeen;
+    /* Kad ringkas selamat: nilai tersimpan sahaja, optional chaining
+       + fallback untuk semua nilai; tiada punca/nilai dijana di sini. */
+    const safeAge = Number.isFinite(Number(game?.age)) ? Number(game?.age) : 0;
+    const birthYear = game?.birthYear!=null && Number.isFinite(Number(game?.birthYear))
+      && Number(game?.birthYear)>1800 ? Math.floor(Number(game?.birthYear)) : null;
+    const yearsLabel = birthYear!==null ? `${birthYear} – ${birthYear+safeAge}`
+      : "Tahun lahir – tahun meninggal tidak direkod";
+    const storedCause = String(game?.deathCauseShort||"").trim()
+      || String(game?.deathCause||"").trim() || "Punca kematian tidak direkod";
+    const netWorth = Math.round((Number(game?.cash)||0)+(Number(game?.kwsp)||0)
+      -((Number(game?.ptptn)||0)+(Number(game?.debtFamily)||0)+(Number(game?.debtCard)||0)));
+    const peakNetWorth = game?.peakNetWorth!=null && game?.peakNetWorth!==""
+      && Number.isFinite(Number(game?.peakNetWorth)) ? Number(game?.peakNetWorth) : netWorth;
+    const happiness = Number.isFinite(Number(game?.stats?.kebahagiaan))
+      ? Number(game?.stats?.kebahagiaan) : 0;
+    /* Kad Saat Terakhir emoji: satu emoji orang mati 💀 besar di
+       tengah atas kad ungu indigo — tiada gambar, merpati, kubur
+       atau simbol lain. Glow ungu/putih sangat halus di belakang
+       emoji dan animasi terapung perlahan (berhenti bila reduced
+       motion, lihat index.css). Overlay penuh skrin ini yang skrol
+       bila skrin pendek, jadi skrin belakang tidak boleh ditekan
+       semasa popup terbuka. */
+    const deathCard = showDeathCard ? (
+      <div className="fadein fixed inset-0 z-50 overflow-y-auto px-4 pb-6 pt-[max(1rem,var(--safe-area-inset-top))]"
+        role="dialog" aria-modal="true" aria-label="Saat Terakhir"
+        style={{background:"rgba(18,41,77,0.55)"}}>
+        <div className="flex min-h-full items-center justify-center">
+          <div className="pop relative w-full max-w-[448px] rounded-3xl text-center shadow-2xl"
+            style={{background:"var(--surface)",color:"var(--ink)",border:"1px solid var(--line)"}}>
+            <div className="flex items-center justify-center px-6 pb-1 pt-8">
+              <span role="img" aria-label="Orang mati" className="block text-6xl leading-none">💀</span>
+            </div>
+            <button onClick={()=>closeDeathCard(false)} aria-label="Tutup kad Saat Terakhir"
+              className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full active:scale-95"
+              style={{background:"var(--surface2)",color:"var(--ink)",border:"1px solid var(--line)"}}>
+              <X size={18}/>
+            </button>
+            <div className="relative mt-3 px-6 pb-6">
+              <h2 className="text-[clamp(1.7rem,8vw,2.4rem)] font-extrabold leading-tight [overflow-wrap:anywhere]">{game?.name || "Watak"}</h2>
+              <p className="mt-1.5 text-[15px] leading-relaxed [overflow-wrap:anywhere]" style={{color:"var(--muted)"}}>
+                {yearsLabel} · {storedCause}
+              </p>
+              <div className="mt-5 grid grid-cols-2 gap-3">
+                {([
+                  ["Umur", `${safeAge} tahun`],
+                  ["Nilai Bersih", rm(netWorth)],
+                  ["Kebahagiaan", `${happiness}%`],
+                  ["Nilai Bersih Tertinggi", rm(peakNetWorth)],
+                ] as [string,string][]).map(([label,value])=>(
+                  <div key={label} className="rounded-2xl px-3 py-3.5"
+                    style={{background:"var(--surface2)",border:"1px solid var(--line)"}}>
+                    <p className="text-xs font-bold" style={{color:"var(--muted)"}}>{label}</p>
+                    <p className="mt-1 text-[17px] font-extrabold leading-snug [overflow-wrap:anywhere]">{value}</p>
+                  </div>
+                ))}
+              </div>
+              <button onClick={resetLife}
+                className="mt-5 w-full rounded-2xl py-4 text-base font-extrabold text-white active:scale-[0.98]"
+                style={{background:"var(--green-btn)"}}>
+                Mula Hidup Baharu
+              </button>
+              <button onClick={()=>closeDeathCard(true)}
+                className="mt-2 px-3 py-2 text-sm font-bold underline underline-offset-4 active:scale-[0.98]"
+                style={{color:"var(--blue)"}}>
+                Lihat Ringkasan
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    ) : null;
+    /* Kad ditutup tanpa pilih ringkasan: ringkasan belum dibuka —
+       pengguna pilih sendiri bila nak tengok. */
+    if (!showSummary) return shell(
+      <>
+      <div className="pt-8">
+        <div className="songket -mx-4 px-5 py-6 text-white shadow-md" style={{background:"linear-gradient(135deg,#2e2560,#171233)"}}>
+          <h1 className="text-[clamp(1.5rem,7vw,2rem)] font-extrabold leading-tight [overflow-wrap:anywhere]">
+            Hidup {game?.name || "Watak"} telah tamat
+          </h1>
+          <p className="mt-1 text-sm text-white/85">
+            {yearsLabel} · meninggal pada umur {safeAge} tahun{game?.state ? ` di ${game.state}` : ""}
+          </p>
+        </div>
+        <button onClick={()=>setSummaryChosen(true)}
+          className="mt-6 w-full rounded-2xl py-4 text-base font-extrabold text-white shadow-md active:scale-[0.98]"
+          style={{background:"var(--blue)"}}>
+          Lihat Ringkasan Hidup
+        </button>
+        <button onClick={()=>setDeathCardOpen(true)}
+          className="mt-3 w-full rounded-2xl py-3.5 text-[15px] font-extrabold active:scale-[0.98]"
+          style={{background:"#fff",border:"1.5px solid var(--line)",color:"var(--navy)"}}>
+          Saat Terakhir
+        </button>
+        <button onClick={resetLife}
+          className="mt-3 w-full rounded-2xl py-4 text-base font-extrabold uppercase tracking-wide active:scale-[0.98]"
+          style={{background:"linear-gradient(180deg,#ffe45c,#ffc400)",color:"#2a2103",boxShadow:"0 6px 0 #c99300"}}>
+          Mula Hidup Baharu
+        </button>
+        <div className="mt-4 h-[420px] overflow-hidden rounded-3xl bg-white shadow-sm" style={{border:"1px solid var(--line)"}}>
+          <StoryLog game={game} onOpenDeathCard={()=>setDeathCardOpen(true)}/>
+        </div>
+      </div>
+      {deathCard}
+      </>
+    );
+    return shell(
+    <>
     <div className="pt-8">
       <div className="songket -mx-4 px-5 py-6 text-white shadow-md" style={{background:"linear-gradient(135deg,var(--navy),var(--navy2))"}}>
         <p className="text-[11px] font-bold tracking-[0.2em]" style={{color:"var(--gold)"}}>RINGKASAN HIDUP</p>
-        <h1 className="mt-2 text-[clamp(1.6rem,7vw,2.2rem)] font-extrabold leading-tight [overflow-wrap:anywhere]">{game.name}</h1>
-        <p className="mt-1 text-sm text-white/85">Meninggal pada umur {game.age} · {game.state}</p>
-        <p className="mt-1 text-sm text-white/70">{game.deathCause}</p>
+        <h1 className="mt-2 text-[clamp(1.6rem,7vw,2.2rem)] font-extrabold leading-tight [overflow-wrap:anywhere]">{game?.name || "Watak"}</h1>
+        <p className="mt-1 text-sm text-white/85">{yearsLabel} · meninggal pada umur {safeAge}{game?.state ? ` · ${game.state}` : ""}</p>
+        <p className="mt-1 text-sm leading-relaxed text-white/70 [overflow-wrap:anywhere]">{storedCause}</p>
         <div className="mt-4 inline-block rounded-full px-4 py-2 text-sm font-extrabold" style={{background:"var(--gold)",color:"#2a2103"}}>
           🏆 Gelaran: {lifeTitle(game)}
         </div>
+        <p className="mt-3 text-sm leading-relaxed text-white/80 [overflow-wrap:anywhere]">{legacyText(game)}</p>
       </div>
+      <button onClick={()=>setDeathCardOpen(true)}
+        className="mt-4 w-full rounded-2xl py-3.5 text-[15px] font-extrabold text-white shadow-md active:scale-[0.98]"
+        style={{background:"linear-gradient(165deg,#2e2560,#171233)",border:"1px solid rgba(255,255,255,0.20)"}}>
+        Saat Terakhir
+      </button>
 
       <div className="mono mt-5 rounded-3xl bg-white p-5 text-sm shadow-sm" style={{border:"1px solid var(--line)"}}>
         {[
@@ -7452,10 +11042,11 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
           ...(game.ptptn>0&&game.tookPtptn?[["Hutang PTPTN", rm(game.ptptn)]]:[]),
           ...((game.debtFamily||0)>0?[["Hutang Keluarga", rm(game.debtFamily)]]:[]),
           ["Nilai bersih", rm(game.cash+game.kwsp-totalDebt(game))],
-          ["Kelayakan akhir", game.qualification],
-          ["SPM", game.spm ? `${game.spm.category} · ${game.spm.cert?"dapat sijil":"tiada sijil"} · ${game.spm.credits} kredit` : "—"],
-          ["Pekerjaan terakhir", game.lastJob || game.status],
-          ["Kisah hutang kawan", game.flags.arc_hutang_tamat ? "Selesai ✓" : "Belum selesai"],
+          ["Kelayakan akhir", game.age<17 && game.qualification==="Tiada SPM"
+            ? "Belum tamat sekolah" : game.qualification],
+          ["SPM", game.spm ? `${game.spm.category} · ${game.spm.cert?"dapat sijil":"tiada sijil"} · ${game.spm.credits} kredit`
+            : game.age<17 ? "Belum sempat ambil SPM" : "Tiada rekod SPM"],
+          ["Status kerja akhir", finalWorkLabel(game)],
         ].map(([k,v])=>(
           <div key={k} className="flex items-start justify-between gap-3 border-b border-dashed py-2 last:border-0" style={{borderColor:"var(--line)"}}>
             <span style={{color:"var(--muted)"}}>{k}</span>
@@ -7465,7 +11056,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
       </div>
 
       <div className="mt-5 rounded-3xl bg-white p-5 shadow-sm" style={{border:"1px solid var(--line)"}}>
-        <h2 className="text-sm font-extrabold">Keadaan Akhir</h2>
+        <h2 className="text-sm font-extrabold">Keadaan di Hujung Hidup</h2>
         <div className="mt-3 space-y-2">
           {visibleStats(game).map(m=>(
             <div key={m.key} className="flex items-center gap-2 text-xs">
@@ -7481,7 +11072,9 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
         <p className="mt-2 text-sm leading-relaxed [overflow-wrap:anywhere]" style={{color:"var(--muted)"}}>
           Mak ({game.mother.name}): {healthLabel(game.mother).toLowerCase()}{game.mother.alive?` (umur ${game.mother.age})`:""} ·{" "}
           Ayah ({game.father.name}): {healthLabel(game.father).toLowerCase()}{game.father.alive?` (umur ${game.father.age})`:""} ·{" "}
-          {game.friend.name}, kawan rapat sejak kecil: {healthLabel(game.friend).toLowerCase()} — sifat sebenarnya: {game.friendTrait}.
+          {game.friendMet
+            ? `${game.friend.name}, kawan rapat sejak kecil: ${healthLabel(game.friend).toLowerCase()}.`
+            : "Kawan rapat: belum sempat berkenalan."}
         </p>
       </div>
 
@@ -7491,10 +11084,13 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
         Mula Hidup Baharu
       </button>
       <div className="mt-4 h-[420px] overflow-hidden rounded-3xl bg-white shadow-sm" style={{border:"1px solid var(--line)"}}>
-        <StoryLog game={game}/>
+        <StoryLog game={game} onOpenDeathCard={()=>setDeathCardOpen(true)}/>
       </div>
     </div>
-  );
+    {deathCard}
+    </>
+    );
+  }
 
   /* ---------- MAIN GAME ---------- */
   const acts = activitiesFor(game);
@@ -7584,16 +11180,15 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
       {/* 5 · panel statistik — dalam aliran grid, latar putih solid, bukan overlay */}
       <div className="relative bg-white px-4 pb-3 pt-[22px]"
         style={{gridRow:5,borderTop:"1.5px solid var(--line)"}}>
-        {([
-          {label:"Bahagia", icon:Smile, v:game.stats.kebahagiaan},
-          {label:"Kesihatan", icon:Heart, v:game.stats.kesihatan},
-          {label:"Pintar", icon:Brain, v:game.stats.kepintaran},
-          {label:"Rupa", icon:Sun, v:game.stats.penampilan},
-        ]).map(s=>{
+        {visibleStats(game).map(m=>{
+          const short:Record<string,string>={kebahagiaan:"Bahagia",kesihatan:"Kesihatan",
+            kepintaran:game.age<=6?"Perkembangan":"Pintar",penampilan:"Rupa",
+            disiplin:"Disiplin",reputasi:"Reputasi"};
+          const s={label:short[m.key]||m.label, icon:m.icon, v:game.stats[m.key]};
           const Icon = s.icon;
           return (
-            <div key={s.label} className="grid h-[28px] grid-cols-[72px_18px_minmax(0,1fr)_50px] items-center gap-2">
-              <span className="text-right text-[13px] font-bold leading-none">{s.label}</span>
+            <div key={s.label} className="grid h-[28px] grid-cols-[88px_18px_minmax(0,1fr)_50px] items-center gap-2">
+              <span className="text-right text-[12px] font-bold leading-none">{s.label}</span>
               <Icon size={16} style={{color:"var(--blue)"}}/>
               <div className="h-[15px] min-w-0 overflow-hidden rounded-full" style={{background:"#e6ecf4"}}>
                 <div className="h-full rounded-full transition-all duration-500"
@@ -7699,7 +11294,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                 style={{background:"#fff",border:"1.5px solid var(--line)"}}><X size={15}/></button>
             </div>
             <ul className="mt-2 space-y-1 text-[13px] leading-relaxed">
-              <li><b>Sifat:</b> {selected.personality.join(", ")||"—"} · <b>Minat:</b> {selected.interests.join(", ")||"—"}</li>
+              <li><b>Sifat:</b> {selected.personality.join(", ")||"—"} · <b>Minat:</b> {selected.interests.join (", ")||"—"}</li>
               <li><b>Tinggal di:</b> {selected.state} · <b>Sekolah:</b> {selected.education}
                 {selected.job?<> · <b>Kerja:</b> {selected.job}</>:""}</li>
               <li>{selected.marital}{selected.children?` · ${selected.children} anak`:""}
@@ -7812,9 +11407,9 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
             Kau masih bayi. Aktiviti akan terbuka apabila kau membesar.
           </p>
           <p className="mt-2 text-sm leading-relaxed" style={{color:"var(--muted)"}}>
-            {game.age===0 && "Baru lahir. Tidur, menyusu, dan kenal suara Mak dan Ayah."}
-            {game.age===1 && "Mula merangkak, berdiri berpaut, dan cuba langkah pertama."}
-            {game.age===2 && "Berlari kecil, cakap ayat pendek, dan mula makan sendiri."}
+            {game.age===0 && "Baru lahir. Tidur, menyusu, kenal suara dan muka Mak dan Ayah, dan senyum bila diagah."}
+            {game.age===1 && "Langkah pertama jatuh bangun, perkataan pertama satu perkataan, dan tunjuk benda yang kau nak."}
+            {game.age===2 && "Lari kecil, gabung dua perkataan macam 'nak susu', dan mula makan sendiri dengan sudu."}
           </p>
         </div>
       ) : (
@@ -7943,8 +11538,17 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                   ["motor","Beli Motor RM9,000",!game.flags.ada_motor&&!!game.flags.lesen_motor&&game.cash>=9000],
                   ["kereta","Beli Kereta RM25,000",!game.flags.ada_kereta&&!!game.flags.lesen_kereta&&game.cash>=25000],
                   ["rumah","Deposit Rumah RM15,000",!game.flags.ada_rumah&&game.cash>=15000],
+                  /* pemain buka pilihan lesen sendiri — popup tidak
+                     perlu ganggu setiap tahun untuk ini */
+                  ["lesen-motor","Ambil Lesen Motor (B2) RM650",!hasLicense(game,"lesen-motor")&&game.cash>=650],
+                  ["lesen-kereta","Ambil Lesen Kereta (D) RM1,300",!hasLicense(game,"lesen-kereta")&&game.cash>=1300],
                 ] as [string,string,boolean][]).filter(([, ,ok])=>ok).map(([kind,label])=>(
-                  <button key={kind} onClick={()=>setGame(g=>g?careerAction(g,kind):g)}
+                  <button key={kind} onClick={()=>{
+                      if (kind==="lesen-motor"||kind==="lesen-kereta"){
+                        setPanel(null);
+                        setGame(g=>g?openLicenseEvent(g,kind as LicenseKind):g);
+                      } else setGame(g=>g?careerAction(g,kind):g);
+                    }}
                     className="rounded-full px-3 py-2 text-xs font-extrabold text-white active:scale-95" style={{background:"var(--blue)"}}>
                     {label}
                   </button>
@@ -7960,12 +11564,14 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                   const simpan=f.income-f.totalExpenses-f.debtPaid;
                   const signed=(n:number)=>(n>=0?"+":"−")+rm(Math.abs(n));
                   const rows:[string,string,boolean?][]=[
-                    [`Pendapatan (${f.incomeLabel})`,signed(f.income)],
-                    ["Belanja","−"+rm(f.totalExpenses)],
+                    [game.age<=17?`Duit poket diterima (${f.incomeLabel})`
+                      :`Pendapatan (${f.incomeLabel})`,signed(f.income)],
+                    [game.age<=17?"Belanja duit poket":"Belanja","−"+rm(f.totalExpenses)],
                     ...Object.entries(f.expenses).filter(([,v])=>v>0)
                       .sort((a,b)=>b[1]-a[1]).map(([k,v]):[string,string,boolean]=>[k,"−"+rm(v),true]),
                     ...(f.debtPaid>0?[["Bayar hutang","−"+rm(f.debtPaid)] as [string,string]]:[]),
-                    ["Simpan bersih (pendapatan − belanja − bayar hutang)",signed(simpan)],
+                    [game.age<=17?"Baki duit poket disimpan"
+                      :"Simpan bersih (pendapatan − belanja − bayar hutang)",signed(simpan)],
                     ...(f.loanIn>0?[["Pinjaman masuk",signed(f.loanIn)] as [string,string]]:[]),
                     ...(f.assetBuy>0?[["Beli aset","−"+rm(f.assetBuy)] as [string,string]]:[]),
                     ...(f.assetSell>0?[["Jual aset",signed(f.assetSell)] as [string,string]]:[]),
@@ -8022,7 +11628,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
               ))}
             </ul>
           )}
-          {panel==="stage" && game.job && !game.pending && (
+          {panel==="stage" && game.job && !game.retired && !game.pending && (
             <div className="mt-4">
               <h3 className="text-sm font-extrabold">Tindakan Kerjaya</h3>
               <div className="mt-2 flex flex-wrap gap-1.5">
@@ -8123,7 +11729,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
           style={{top:tutorialStep===0?"46%":tutorialStep===1?"30%":"24%"}}>
           <p className="text-[clamp(1.15rem,5.5vw,1.45rem)] font-extrabold leading-snug" style={{color:"var(--gold)",textShadow:"0 2px 10px rgba(0,0,0,0.6)"}}>
             {tutorialStep===0 && "Hidup baharu kau bermula. Ini cerita hidup kau, setiap tahun akan ditulis di sini."}
-            {tutorialStep===1 && `Kau ${game.stats.kebahagiaan>=60?"ceria":game.stats.kebahagiaan>=40?"okay je":"agak muram"} dan ${game.stats.kesihatan>=60?"sihat":"kurang sihat"}, rupa pun ${game.stats.penampilan>=55?"menarik":game.stats.penampilan>=40?"okay":"biasa-biasa"}, tapi Pintar kau ${game.stats.kepintaran>=55?"dah pandai":game.stats.kepintaran>=40?"masih sederhana":"masih rendah"}.`}
+            {tutorialStep===1 && `Kau ${game.stats.kebahagiaan>=60?"ceria":game.stats.kebahagiaan>=40?"okay je":"agak muram"} dan ${game.stats.kesihatan>=60?"sihat":"kurang sihat"}. Itu dua benda yang paling penting masa bayi — yang lain akan terbentuk bila kau membesar.`}
             {tutorialStep===2 && "Tekan Umur untuk membesar setahun. Buat pilihan sepanjang jalan dan tengok hidup kau jadi apa."}
           </p>
           <div className="mt-5 flex items-center justify-center gap-3">
@@ -8227,7 +11833,7 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h2 className="flex items-center gap-2 text-lg font-extrabold"><Brain size={20} style={{color:"var(--emerald)"}}/> Kenangan</h2>
-                  <p className="text-xs" style={{color:"var(--muted)"}}>Rekod hidup kau dan semakan permainan, semua dalam bahasa biasa. Versi 3.0.</p>
+                  <p className="text-xs" style={{color:"var(--muted)"}}>Rekod hidup kau dan semakan permainan, semua dalam bahasa biasa. Versi 3.0.1.</p>
                 </div>
                 <button onClick={()=>setShowMemory(false)} aria-label="Tutup"
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full active:scale-95"
@@ -8394,6 +12000,16 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
                     <li className="flex justify-between gap-3">
                       <span style={{color:"var(--muted)"}}>Cerita duit biasa-biasa</span>
                       <b className="mono">{storyAudit.routineFinance}</b></li>
+                    {storyAudit.early.perAge.map(row=>(
+                      <li key={row.age} className="flex justify-between gap-3">
+                        <span style={{color:"var(--muted)"}}>Umur {row.age}: beat layak (paling sikit–purata) · paling kerap</span>
+                        <b className="mono text-right">{row.eligibleMin}–{row.eligibleAvg} · {row.topCount}/100</b></li>))}
+                    <li className="flex justify-between gap-3">
+                      <span style={{color:"var(--muted)"}}>Pertindihan ayat umur 1–5, hidup berturut-turut</span>
+                      <b className="mono">{(storyAudit.early.avgOverlap*100).toFixed(1)}%</b></li>
+                    <li className="flex justify-between gap-3">
+                      <span style={{color:"var(--muted)"}}>Ayat bawah 7 tahun ada renungan dewasa/label</span>
+                      <b className="mono">{storyAudit.early.violations}</b></li>
                     {storyAudit.currentTotal>0 && (
                       <li className="flex justify-between gap-3">
                         <span style={{color:"var(--muted)"}}>Cerita hidup kau setakat ni</span>
@@ -8461,14 +12077,18 @@ function AppInner({skipSave=false}:{skipSave?:boolean}) {
    bawahnya ayat cerita sahaja. Data lama disimpan terbaharu di atas,
    jadi terbalikkan semasa render dan kumpulkan mengikut umur menaik;
    dalam umur yang sama, susunan kejadian asal dikekalkan. */
-function StoryLog({game, logRef}:{game:Game; logRef?:any}) {
-  const groups = new Map<number,string[]>();
+function StoryLog({game, logRef, onOpenDeathCard}:
+  {game:Game; logRef?:any; onOpenDeathCard?:()=>void}) {
+  const groups = new Map<number,{text:string;death:boolean}[]>();
   for (const e of [...game.timeline].reverse()) {
     if (e.title==="Tahun yang senyap") continue; /* pengisi lama — jangan tunjuk */
     const text = naturalText(e.text.replace(/^Umur \d+\.\s*/,"").trim());
     if (!text) continue;
+    /* entri kematian terakhir boleh ditekan untuk buka kad Saat Terakhir */
+    const death = !!game.dead && e.age===game.age
+      && (/Pengakhiran/.test(e.title||"") || text.includes(`Hidup ${game.name} tamat`));
     if (!groups.has(e.age)) groups.set(e.age, []);
-    groups.get(e.age)!.push(text);
+    groups.get(e.age)!.push({text,death});
   }
   const ages = [...groups.keys()].sort((a,b)=>a-b);
   return (
@@ -8478,9 +12098,18 @@ function StoryLog({game, logRef}:{game:Game; logRef?:any}) {
           <h2 className="text-[17px] font-extrabold leading-tight" style={{color:"var(--blue)"}}>
             Umur: {age} tahun
           </h2>
-          {groups.get(age)!.map((text,i)=>(
+          {groups.get(age)!.map((entry,i)=> entry.death && onOpenDeathCard ? (
+            <button key={i} onClick={onOpenDeathCard}
+              className="mt-2 block w-full rounded-2xl px-4 py-3 text-left text-[15px] leading-relaxed text-white active:scale-[0.99] [overflow-wrap:anywhere]"
+              style={{background:"linear-gradient(165deg,#2e2560,#171233)"}}>
+              🕊️ {entry.text}
+              <span className="mt-1 block text-xs font-extrabold tracking-wide" style={{color:"var(--gold)"}}>
+                TEKAN UNTUK SAAT TERAKHIR
+              </span>
+            </button>
+          ) : (
             <p key={i} className="mt-1 text-[15px] leading-relaxed [overflow-wrap:anywhere]" style={{color:"#3c4a5a"}}>
-              {text}
+              {entry.text}
             </p>
           ))}
         </section>

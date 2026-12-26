@@ -38,3 +38,8 @@ select,input{font-family:inherit}
 @keyframes fadein{from{opacity:0}to{opacity:1}}
 .fadein{animation:fadein .2s ease both}
 .songket{background-image:radial-gradient(rgba(242,183,5,.16) 1px,transparent 1.4px);background-size:14px 14px}
+/* Emoji orang mati kad Saat Terakhir: terapung sangat perlahan
+   dan halus sahaja — tiada kesan seram. */
+@keyframes deathEmojiFloat{0%,100%{transform:translateY(3px)}50%{transform:translateY(-4px)}}
+.death-emoji{animation:deathEmojiFloat 5s ease-in-out infinite;will-change:transform}
+@media (prefers-reduced-motion:reduce){.death-emoji{animation:none;transform:none}}
